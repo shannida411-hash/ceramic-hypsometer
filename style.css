@@ -1,1 +1,72 @@
+:root {
+  color-scheme: dark;
+  font-family: 'DM Mono', 'Courier New', monospace;
+  background: #100b0a;
+  color: #ead9bd;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
 
+* { box-sizing: border-box; }
+
+body {
+  min-width: 320px;
+  min-height: 100vh;
+  margin: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 50% 46%, rgba(116, 48, 30, .2), transparent 62%),
+    repeating-linear-gradient(135deg, transparent 0 42px, rgba(255, 213, 168, .012) 43px 44px),
+    #100b0a;
+}
+
+.game-shell {
+  width: min(100vw, 1280px);
+  padding: clamp(8px, 2vw, 26px);
+}
+
+.game-frame {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border: 1px solid #73513b;
+  border-radius: 4px;
+  background: #1b1110;
+  box-shadow: 0 28px 90px rgba(0, 0, 0, .62), 0 0 44px rgba(195, 86, 45, .09);
+}
+
+canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  touch-action: none;
+}
+
+.frame-corner {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  border-color: #dfab64;
+  border-style: solid;
+  pointer-events: none;
+}
+
+.frame-corner--tl { top: 5px; left: 5px; border-width: 1px 0 0 1px; }
+.frame-corner--tr { top: 5px; right: 5px; border-width: 1px 1px 0 0; }
+.frame-corner--bl { bottom: 5px; left: 5px; border-width: 0 0 1px 1px; }
+.frame-corner--br { right: 5px; bottom: 5px; border-width: 0 1px 1px 0; }
+
+.mobile-hint {
+  margin: 10px 0 0;
+  color: #947a67;
+  font-size: 11px;
+  text-align: center;
+}
+
+@media (max-width: 600px) {
+  .game-shell { padding: 8px; }
+  .mobile-hint { font-size: 9px; }
+}
