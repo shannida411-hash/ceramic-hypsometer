@@ -1077,6 +1077,12 @@
     text('TEMPERATURE', 225, 500, 7, '#947660', { font: "'DM Mono', monospace", spacing: 1 });
     text(tempLabel, 225, 520, 17, node && node.temp >= node.boilTemp - 5 ? '#ffb873' : '#e6d1b3', { font: "'DM Mono', monospace" });
     panel(273, 509, 120, 5, 'rgba(226, 189, 154, .12)', 'rgba(222, 181, 139, .2)');
+    if (node) {
+      const windowStart = 274 + 118 * clamp((node.boilTemp - 2) / node.maxTemp, 0, 1);
+      const windowEnd = 274 + 118 * clamp((node.boilTemp + 9) / node.maxTemp, 0, 1);
+      ctx.fillStyle = 'rgba(248, 198, 117, .26)';
+      ctx.fillRect(windowStart, 507, windowEnd - windowStart, 8);
+    }
     panel(274, 510, 118 * (node ? clamp(node.temp / node.maxTemp, 0, 1) : 0), 3, node && node.temp >= node.boilTemp - 5 ? '#e78147' : '#b48c64');
     const boilX = 274 + 118 * (node ? node.boilTemp / node.maxTemp : 0.7);
     ctx.fillStyle = '#f1d09a';
