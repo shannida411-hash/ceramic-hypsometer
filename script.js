@@ -47,6 +47,7 @@
   let tubes = [];
   let cracks = [];
   let sparks = [];
+  let steamParticles = [];
   let heatPockets = [];
   let fogWisps = [];
   let audio = null;
@@ -288,6 +289,7 @@
     sequenceIndex = 0;
     cracks = [];
     sparks = [];
+    steamParticles = [];
     heatPockets = [];
     fogWisps = Array.from({ length: 10 }, (_, i) => ({
       x: (i * 117) % 1100 - 70,
@@ -393,6 +395,17 @@
 
   function ventNode(node) {
     if (!node || node.locked) return;
+    for (let i = 0; i < 12; i += 1) {
+      steamParticles.push({
+        x: tubeX(node.shaftIndex) + random(-10, 10),
+        y: 385,
+        vx: random(-18, 18),
+        vy: random(-38, -18),
+        life: random(0.45, 0.9),
+        maxLife: 0.9,
+        size: random(4, 9)
+      });
+    }
     node.temp = Math.max(20, node.temp - 28);
     node.pressure = Math.max(0, node.pressure - 0.45);
     node.heatGrace = 0;
@@ -662,6 +675,13 @@
       spark.vy += 90 * dt;
     });
     sparks = sparks.filter(spark => spark.life > 0);
+    steamParticles.forEach(particle => {
+      particle.life -= dt;
+      particle.x += particle.vx * dt;
+      particle.y += particle.vy * dt;
+      particle.size += dt * 5;
+    });
+    steamParticles = steamParticles.filter(particle => particle.life > 0);
     screenShake = Math.max(0, screenShake - dt);
   }
 
@@ -1035,6 +1055,20 @@
     });
   }
 
+  function drawSteamParticles() {
+    steamParticles.forEach(particle => {
+      ctx.save();
+      ctx.globalAlpha = clamp(particle.life / particle.maxLife, 0, 0.45);
+      ctx.fillStyle = '#e9d8bd';
+      ctx.shadowColor = '#e6d4bb';
+      ctx.shadowBlur = 12;
+      ctx.beginPath();
+      ctx.ellipse(particle.x, particle.y, particle.size * 0.65, particle.size, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    });
+  }
+
   // Instrument panel and overlays
   function drawHUD() {
     const level = LEVELS[activeLevel];
@@ -1236,6 +1270,7 @@
     tubes.forEach(tube => drawTube(tube, time));
     drawFog(time);
     drawSparks();
+    drawSteamParticles();
     drawHUD();
     ctx.restore();
 
