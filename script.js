@@ -887,7 +887,7 @@
 
     ctx.save();
     if (active) {
-      ctx.shadowColor = node.temp > 48 ? '#f18a43' : 'rgba(232, 145, 83, .8)';
+      ctx.shadowColor = node.pressure >= 0.9 ? '#ff4b37' : node.temp > 48 ? '#f18a43' : 'rgba(232, 145, 83, .8)';
       ctx.shadowBlur = node.temp > 48 ? 16 + hot * 8 : 10;
     }
     ctx.fillStyle = '#32201a';
@@ -1092,15 +1092,16 @@
     const label = node && node.locked ? 'READING LOCKED' : node && node.dampened ? 'DAMPENED' : node && node.temp > node.boilTemp - 7 ? 'RELEASE TO LOCK' : 'HEAT TO BOIL';
     const badgeColor = node && node.temp > node.boilTemp - 7 ? '#d5834d' : '#61483a';
     const pressure = node ? clamp(node.pressure / 1.15, 0, 1) : 0;
-    text(`PRESSURE ${Math.round(pressure * 100)}%`, 426, 488, 7, '#aa8c73', { font: "'DM Mono', monospace", spacing: 0.6 });
+    const danger = node && node.pressure >= 0.9;
+    text(`${danger ? 'VENT SOON' : 'PRESSURE'} ${Math.round(pressure * 100)}%`, 426, 488, 7, danger ? '#f07858' : '#aa8c73', { font: "'DM Mono', monospace", spacing: 0.6 });
     panel(426, 489, 125, 3, 'rgba(226, 189, 154, .12)', 'rgba(222, 181, 139, .2)');
-    panel(427, 490, 123 * pressure, 1, pressure > 0.75 ? '#e78147' : '#b48c64');
+    panel(427, 490, 123 * pressure, 1, danger ? '#e04f3c' : pressure > 0.75 ? '#e78147' : '#b48c64');
     panel(426, 493, 125, 29, 'rgba(56, 34, 26, .8)', 'rgba(190, 132, 87, .3)');
     ctx.fillStyle = badgeColor;
     ctx.beginPath();
     ctx.arc(440, 507, 3, 0, Math.PI * 2);
     ctx.fill();
-    text(label, 449, 510, 8, '#e3c39b', { font: "'DM Mono', monospace", spacing: 0.5 });
+    text(danger && node && !node.locked ? 'VENT NOW' : label, 449, 510, 8, danger ? '#ff9a79' : '#e3c39b', { font: "'DM Mono', monospace", spacing: 0.5 });
 
     text('GLAZE', 587, 500, 7, '#947660', { font: "'DM Mono', monospace", spacing: 1 });
     const isCobalt = node && node.glaze === 'cobalt';
