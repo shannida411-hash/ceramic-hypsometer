@@ -394,7 +394,7 @@
   }
 
   function ventNode(node) {
-    if (!node || node.locked) return;
+    if (!node || node.locked || node.ventTimer > 0) return;
     for (let i = 0; i < 12; i += 1) {
       steamParticles.push({
         x: tubeX(node.shaftIndex) + random(-10, 10),
@@ -409,7 +409,7 @@
     node.temp = Math.max(20, node.temp - 28);
     node.pressure = Math.max(0, node.pressure - 0.45);
     node.heatGrace = 0;
-    node.ventTimer = 0.35;
+    node.ventTimer = 0.65;
     node.dampened = false;
     tubes[node.shaftIndex].pressurized = false;
     playSteam();
@@ -1136,6 +1136,7 @@
     ctx.arc(440, 507, 3, 0, Math.PI * 2);
     ctx.fill();
     text(danger && node && !node.locked ? 'VENT NOW' : label, 449, 510, 8, danger ? '#ff9a79' : '#e3c39b', { font: "'DM Mono', monospace", spacing: 0.5 });
+    text(node && node.ventTimer > 0 ? 'VENT COOLING' : 'S VENT READY', 426, 531, 7, '#aa8c73', { font: "'DM Mono', monospace", spacing: 0.5 });
 
     text('GLAZE', 587, 500, 7, '#947660', { font: "'DM Mono', monospace", spacing: 1 });
     const isCobalt = node && node.glaze === 'cobalt';
