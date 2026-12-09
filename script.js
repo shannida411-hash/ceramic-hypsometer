@@ -36,6 +36,7 @@
   let lastAward = 0;
   let combo = 0;
   let bestScore = 0;
+  let levelStartScore = 0;
   let gameOverReason = '';
   let heatHeld = false;
   let pointerHeld = false;
@@ -266,6 +267,7 @@
       score = 0;
       combo = 0;
     }
+    levelStartScore = score;
     activeLevel = clamp(index, 0, LEVELS.length - 1);
     selectedLevel = activeLevel;
     const storedScore = Number(window.localStorage.getItem(`g1244-best-score-${activeLevel}`));
@@ -1195,6 +1197,7 @@
       text(gameOverReason, 480, 292, 8, '#e18a5c', { align: 'center', font: "'DM Mono', monospace", spacing: 0.7 });
     } else {
       text(`TOTAL CALIBRATION TIME   ${formatTime(totalCalibrationTime)}`, 480, 292, 8, '#c5a27e', { align: 'center', font: "'DM Mono', monospace", spacing: 1 });
+      text(completionMedal(), 480, 307, 7, '#e6bf82', { align: 'center', font: "'DM Mono', monospace", spacing: 1 });
     }
     panel(356, 318, 248, 35, 'rgba(142, 70, 43, .73)', 'rgba(228, 166, 112, .5)');
     text(primary, 480, 340, 9, '#f1d3ac', { align: 'center', font: "'DM Mono', monospace", spacing: 1 });
@@ -1204,6 +1207,13 @@
   function formatTime(seconds) {
     const whole = Math.floor(seconds);
     return `${String(Math.floor(whole / 60)).padStart(2, '0')}:${String(whole % 60).padStart(2, '0')}`;
+  }
+
+  function completionMedal() {
+    const average = (score - levelStartScore) / Math.max(1, sequence.length);
+    if (average >= 130 && integrity === 3) return 'GOLD PRECISION SEAL';
+    if (average >= 95 && integrity >= 2) return 'SILVER PRECISION SEAL';
+    return 'BRONZE PRECISION SEAL';
   }
 
   function drawGame(time) {
