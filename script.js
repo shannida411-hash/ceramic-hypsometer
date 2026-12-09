@@ -361,6 +361,7 @@
     node.temp = node.boilTemp;
     node.dampened = false;
     node.heatGrace = 0;
+    if (tubes[node.shaftIndex].nodes.every(item => item.locked)) tubes[node.shaftIndex].cracked = false;
     combo += 1;
     const multiplier = Math.min(5, 1 + Math.floor((combo - 1) / 2));
     lastAward = (temperatureError < 1 ? 150 : temperatureError < 3 ? 100 : 75) * multiplier;
@@ -580,6 +581,10 @@
     } else {
       heatRate *= 0.72;
       coolRate *= 0.58;
+    }
+    if (tubes[node.shaftIndex].cracked) {
+      heatRate *= 0.8;
+      coolRate *= 1.5;
     }
 
     if (heating) {
