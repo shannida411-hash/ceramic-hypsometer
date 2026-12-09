@@ -1,1226 +1,1395 @@
 'use strict';
 
 (() => {
-  const WIDTH = 960;
-  const HEIGHT = 540;
+  // Canvas and responsive rendering
   const canvas = document.getElementById('game');
   const ctx = canvas.getContext('2d');
-  const TAU = Math.PI * 2;
-  const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
-  const lerp = (a, b, amount) => a + (b - a) * amount;
-  const random = (min, max) => min + Math.random() * (max - min);
+  const statusText = document.getElementById('game-status');
+  const W = 960;
+  const H = 540;
+  const states = Object.freeze({
+    MENU: 'MENU',
+    PLAYING: 'PLAYING',
+    LEVEL_COMPLETE: 'LEVEL_COMPLETE',
+    GAME_OVER: 'GAME_OVER',
+    VICTORY: 'VICTORY'
+  });
+
+  let pixelRatio = 1;
+  let viewScale = 1;
+  let viewX = 0;
+  let viewY = 0;
+  let previousTime = 0;
+  let state = states.MENU;
+  let selectedLevel = 0;
+  let activeLevel = 0;
+  let integrity = 3;
+  let fogProgress = 0;
+  let obscurationPercent = 0;
+  let crossDraftTimer = 0;
+  let crossDraft = 0;
+  let crackTimer = 0;
+  let screenShake = 0;
+  let timeInLevel = 0;
+  let totalCalibrationTime = 0;
+  let gameOverReason = '';
+  let heatHeld = false;
+  let pointerHeld = false;
+  let pointer = { x: -1, y: -1 };
+  let selected = { shaft: 0, node: 0 };
+  let sequence = [];
+  let sequenceIndex = 0;
+  let tubes = [];
+  let cracks = [];
+  let sparks = [];
+  let heatPockets = [];
+  let fogWisps = [];
+  let audio = null;
 
   const LEVELS = [
-    { name: 'The Firing Pit', shafts: 2, nodes: 2, fogSpeed: 14, cracks: 0, gustEvery: 0, glazes: ['ochre', 'cobalt'], ordered: false, intro: 'A quiet kiln. Learn the rhythm of the boil.' },
-    { name: 'Stress Fractures', shafts: 3, nodes: 2, fogSpeed: 17, cracks: 8.5, gustEvery: 0, glazes: ['cobalt', 'ochre', 'cobalt'], ordered: false, intro: 'The old brickwork is beginning to move.' },
-    { name: 'Cross-Draft', shafts: 4, nodes: 3, fogSpeed: 19, cracks: 6.5, gustEvery: 13, glazes: ['cobalt', 'ochre', 'ochre', 'cobalt'], ordered: false, intro: 'Read the glaze. Watch for the kiln wind.' },
-    { name: 'The Master Kiln', shafts: 5, nodes: 3, fogSpeed: 10, cracks: 6, gustEvery: 11, glazes: ['cobalt', 'ochre', 'cobalt', 'ochre', 'cobalt'], ordered: true, intro: 'Five readings. Lock them in ascending order.' }
+    {
+      name: 'THE FIRING PIT',
+      subtitle: 'A gentle introduction to the instrument.',
+      shafts: 2, nodesPerShaft: 1, fogSpeed: 0.008, crossDraftFrequency: 0,
+      crackRate: 0, glaze: 'cobalt', special: 'Learn the boil. Lock each reading in order.',
+      targets: [150, 300]
+    },
+    {
+      name: 'STRESS FRACTURES',
+      subtitle: 'The old brickwork is beginning to move.',
+      shafts: 3, nodesPerShaft: 2, fogSpeed: 0.012, crossDraftFrequency: 18,
+      crackRate: 0.12, glaze: 'ochre', special: 'Watch the fractures. Dampening protects a hot tube.',
+      targets: [100, 200, 300, 400, 500, 600]
+    },
+    {
+      name: 'CROSS-DRAFT & VISCOSITY',
+      subtitle: 'Two glazes, one very restless kiln.',
+      shafts: 4, nodesPerShaft: 2, fogSpeed: 0.016, crossDraftFrequency: 12,
+      crackRate: 0.22, glaze: 'mixed', special: 'Cobalt runs hot. Ochre holds its heat.',
+      targets: [100, 200, 300, 400, 500, 600, 700, 800]
+    },
+    {
+      name: 'THE MASTER KILN',
+      subtitle: 'Five shafts. One final, exacting calibration.',
+      shafts: 5, nodesPerShaft: 2, fogSpeed: 0.011, crossDraftFrequency: 9,
+      crackRate: 0.17, glaze: 'mixed', special: 'Read ascending. Both fog banks converge.',
+      targets: [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000],
+      strictOrder: true, heatPockets: true
+    }
   ];
 
-  const game = {
-    state: 'MENU',
-    selectedLevel: 0,
-    levelIndex: 0,
-    level: null,
-    selected: { shaft: 0, node: 0 },
-    held: false,
-    pointerHeld: false,
-    pointer: { x: -1, y: -1 },
-    integrity: 3,
-    cracks: [],
-    heatPockets: [],
-    pocketPairs: new Set(),
-    bubbles: [],
-    sparks: [],
-    wind: [],
-    fogFront: -130,
-    fogRight: WIDTH + 130,
-    fogPercent: 0,
-    globalTime: 0,
-    levelTime: 0,
-    totalTime: 0,
-    gustTimer: 0,
-    gustLeft: 0,
-    crackTimer: 0,
-    shake: 0,
-    message: '',
-    messageTimer: 0,
-    damageReason: '',
-    lastFrame: 0
-  };
+  const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+  const random = (min, max) => min + Math.random() * (max - min);
+  const lerp = (a, b, amount) => a + (b - a) * amount;
 
-  class HypsometerTube {
-    constructor(index, x, target, nodeCount, glaze) {
-      this.index = index;
-      this.x = x;
-      this.y = 148;
-      this.width = 52;
-      this.height = 294;
-      this.target = target;
-      this.reading = 0;
-      this.locked = false;
-      this.glaze = glaze;
-      this.nodes = Array.from({ length: nodeCount }, (_, nodeIndex) => new BurnerNode(this, nodeIndex, nodeCount, glaze));
-      this.targetAlpha = 1;
-    }
-
-    get pressure() {
-      return this.nodes.reduce((highest, node) => Math.max(highest, node.pressure), 0);
-    }
-
-    draw() {
-      const x = this.x;
-      const y = this.y;
-      const liquidLevel = Math.max(this.reading / 1000, this.pressure * .22);
-      const fillTop = y + this.height - 18 - (this.height - 54) * clamp(liquidLevel, 0, 1);
-      ctx.save();
-
-      ctx.fillStyle = 'rgba(0,0,0,.24)';
-      ctx.fillRect(x - 15, y + this.height + 5, this.width + 30, 8);
-
-      ctx.fillStyle = '#473126';
-      ctx.fillRect(x - 5, y - 10, this.width + 10, 21);
-      ctx.fillRect(x - 5, y + this.height - 10, this.width + 10, 21);
-      ctx.fillStyle = this.glaze === 'cobalt' ? '#375c67' : '#9a6535';
-      ctx.fillRect(x - 2, y - 7, this.width + 4, 15);
-      ctx.fillRect(x - 2, y + this.height - 7, this.width + 4, 15);
-      ctx.fillStyle = this.glaze === 'cobalt' ? '#8bb0ae' : '#e0b370';
-      ctx.fillRect(x + 2, y - 5, 6, 3);
-
-      ctx.fillStyle = 'rgba(145, 202, 195, .08)';
-      ctx.fillRect(x, y, this.width, this.height);
-      ctx.strokeStyle = 'rgba(206, 229, 208, .58)';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(x, y, this.width, this.height);
-      ctx.strokeStyle = 'rgba(255,255,255,.2)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(x + 7, y + 4);
-      ctx.lineTo(x + 7, y + this.height - 4);
-      ctx.stroke();
-
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(x + 2, y + 2, this.width - 4, this.height - 4);
-      ctx.clip();
-      const liquid = ctx.createLinearGradient(0, fillTop, 0, y + this.height);
-      liquid.addColorStop(0, '#dbad63');
-      liquid.addColorStop(1, '#a7462b');
-      ctx.fillStyle = liquid;
-      ctx.fillRect(x + 2, fillTop, this.width - 4, y + this.height - fillTop);
-      ctx.fillStyle = 'rgba(250,220,159,.75)';
-      ctx.fillRect(x + 3, fillTop, this.width - 6, 2);
-      ctx.restore();
-
-      ctx.strokeStyle = 'rgba(229, 207, 165, .62)';
-      ctx.lineWidth = 1;
-      for (let tick = 0; tick <= 10; tick += 1) {
-        const tickY = y + 16 + tick * 25;
-        const length = tick % 2 === 0 ? 11 : 6;
-        ctx.beginPath();
-        ctx.moveTo(x + this.width - length, tickY);
-        ctx.lineTo(x + this.width - 2, tickY);
-        ctx.stroke();
-        if (tick % 2 === 0) {
-          ctx.fillStyle = 'rgba(232,214,178,.56)';
-          ctx.font = '8px "DM Mono", monospace';
-          ctx.fillText(String(1000 - tick * 100), x + this.width - 33, tickY - 3);
-        }
-      }
-
-      ctx.fillStyle = 'rgba(230, 211, 176, .62)';
-      ctx.font = '9px "DM Mono", monospace';
-      ctx.textAlign = 'center';
-      ctx.fillText(`S${String(this.index + 1).padStart(2, '0')}`, x + this.width / 2, y - 16);
-      ctx.restore();
-
-      this.nodes.forEach(node => node.draw());
-      drawTargetIndicator(this);
-    }
+  function resizeCanvas() {
+    const rect = canvas.getBoundingClientRect();
+    pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.max(1, Math.round(rect.width * pixelRatio));
+    canvas.height = Math.max(1, Math.round(rect.height * pixelRatio));
+    viewScale = Math.min(canvas.width / W, canvas.height / H);
+    viewX = (canvas.width - W * viewScale) / 2;
+    viewY = (canvas.height - H * viewScale) / 2;
   }
 
-  class BurnerNode {
-    constructor(tube, index, count, glaze) {
-      this.tube = tube;
-      this.index = index;
-      this.glaze = glaze;
-      this.temp = 20;
-      this.boilTemp = 72 + ((tube.index + index) % 3) * 2;
-      this.maxTemp = 102;
-      this.dampened = false;
-      this.damageLock = 0;
-      this.crackGrace = 0;
-      this.center = {
-        x: tube.x + tube.width / 2,
-        y: tube.y + tube.height - 42 - index * (count > 1 ? 36 : 0)
-      };
-    }
-
-    get heatingRate() { return this.glaze === 'cobalt' ? 13.2 : 6.6; }
-    get coolingRate() { return this.glaze === 'cobalt' ? 10.5 : 3.5; }
-    get pressure() {
-      if (this.dampened) return 0;
-      return clamp((this.temp - this.boilTemp + 12) / 40, 0, 1);
-    }
-
-    update(dt, isHeating) {
-      this.damageLock = Math.max(0, this.damageLock - dt);
-      this.crackGrace = Math.max(0, this.crackGrace - dt);
-      if (game.level?.ordered && game.level.indexToCalibrate !== this.tube.index) isHeating = false;
-      if (this.dampened) isHeating = false;
-
-      if (isHeating && !this.tube.locked) {
-        this.temp += this.heatingRate * dt;
-      } else {
-        this.temp = Math.max(20, this.temp - this.coolingRate * dt);
-      }
-      this.temp = Math.min(this.temp, this.maxTemp + 5);
-
-      if (!this.tube.locked && !this.dampened && this.temp >= this.maxTemp && this.damageLock <= 0) {
-        damageChamber(this.tube, this, 'overheat');
-      }
-
-      if (!this.tube.locked && this.pressure > .2 && Math.random() < dt * (1.5 + this.pressure * 9)) {
-        const glassX = this.tube.x + 8 + Math.random() * (this.tube.width - 16);
-        game.bubbles.push({ x: glassX, y: this.tube.y + this.tube.height - 12, radius: random(1.3, 3), speed: random(24, 55) * (1 + this.pressure), alpha: random(.35, .8) });
-      }
-    }
-
-    draw() {
-      const { x, y } = this.center;
-      const active = game.selected.shaft === this.tube.index && game.selected.node === this.index;
-      const cobalt = this.glaze === 'cobalt';
-      const color = this.dampened ? '#839390' : cobalt ? '#78aeb6' : '#daa15d';
-      const heat = clamp((this.temp - 30) / 65, 0, 1);
-
-      ctx.save();
-      if (heat > .2 && !this.dampened) {
-        ctx.shadowColor = '#ee6d35';
-        ctx.shadowBlur = 7 + heat * 18;
-      }
-      ctx.fillStyle = '#211513';
-      ctx.strokeStyle = color;
-      ctx.lineWidth = active ? 2 : 1;
-      ctx.beginPath();
-      ctx.roundRect(x - 13, y - 12, 26, 24, 5);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.shadowBlur = 0;
-      ctx.fillStyle = this.dampened ? '#778781' : `rgb(${Math.round(123 + heat * 112)}, ${Math.round(78 + heat * 42)}, ${Math.round(47 + heat * 13)})`;
-      ctx.beginPath();
-      ctx.arc(x, y, 6 + heat * 2, 0, TAU);
-      ctx.fill();
-      if (active) {
-        const pulse = 1 + Math.sin(game.globalTime * 5) * .1;
-        ctx.strokeStyle = '#ffd38a';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.arc(x, y, 18 * pulse, 0, TAU);
-        ctx.stroke();
-        ctx.fillStyle = '#ffd38a';
-        ctx.font = '8px "DM Mono", monospace';
-        ctx.textAlign = 'center';
-        ctx.fillText(`${Math.round(this.temp)}°`, x, y - 20);
-      }
-      if (this.dampened) {
-        ctx.strokeStyle = '#b7c5b9';
-        ctx.beginPath();
-        ctx.moveTo(x - 4, y);
-        ctx.lineTo(x + 4, y);
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
+  function beginFrame() {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.setTransform(viewScale, 0, 0, viewScale, viewX, viewY);
   }
 
-  class ThermalCrack {
-    constructor() {
-      this.id = ThermalCrack.nextId++;
-      this.x = random(160, 800);
-      this.age = 0;
-      this.life = 5.5;
-      this.points = [{ x: this.x, y: HEIGHT - 70 }];
-      let x = this.x;
-      for (let y = HEIGHT - 94; y > 145; y -= random(19, 34)) {
-        x = clamp(x + random(-28, 28), 95, 865);
-        this.points.push({ x, y });
-      }
-    }
-
-    update(dt) { this.age += dt; }
-
-    visibleSegments() {
-      return Math.min(this.points.length - 1, Math.floor((this.age / this.life) * this.points.length));
-    }
-
-    draw() {
-      const visible = this.visibleSegments();
-      if (visible <= 0) return;
-      ctx.save();
-      ctx.strokeStyle = '#ff8447';
-      ctx.shadowColor = '#fa572b';
-      ctx.shadowBlur = 10;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(this.points[0].x, this.points[0].y);
-      for (let i = 1; i <= visible; i += 1) ctx.lineTo(this.points[i].x, this.points[i].y);
-      ctx.stroke();
-      ctx.restore();
-    }
-  }
-  ThermalCrack.nextId = 1;
-
-  class FogLayer {
-    draw() {
-      if (!game.level || game.state !== 'PLAYING') return;
-      if (game.level.index === 3) {
-        drawFogBank(game.fogFront, -1, .34);
-        drawFogBank(game.fogRight, 1, .31);
-      } else {
-        drawFogBank(game.fogFront, -1, .32);
-      }
-    }
-  }
-
-  const fogLayer = new FogLayer();
-
-  function drawFogBank(front, direction, opacity) {
-    const edge = clamp(front, -100, WIDTH + 100);
-    const left = direction < 0 ? -100 : edge;
-    const right = direction < 0 ? edge : WIDTH + 100;
-    if (right <= left) return;
-    ctx.save();
+  function roundedRect(x, y, width, height, radius) {
     ctx.beginPath();
-    const baseY = 208;
-    ctx.moveTo(left, HEIGHT);
-    ctx.lineTo(left, baseY + Math.sin((left + game.globalTime * 18) * .018) * 15);
-    for (let x = left; x <= right + 30; x += 30) {
-      const wave = Math.sin((x + game.globalTime * 18) * .018) * 15 + Math.sin((x - game.globalTime * 9) * .035) * 7;
-      ctx.lineTo(x, baseY + wave);
-    }
-    ctx.lineTo(right, HEIGHT);
-    ctx.closePath();
-    const gradient = ctx.createLinearGradient(0, baseY, 0, HEIGHT);
-    gradient.addColorStop(0, `rgba(207, 173, 133, ${opacity * .43})`);
-    gradient.addColorStop(.38, `rgba(151, 117, 95, ${opacity * .72})`);
-    gradient.addColorStop(1, `rgba(74, 54, 48, ${opacity})`);
-    ctx.fillStyle = gradient;
+    ctx.roundRect(x, y, width, height, radius);
+  }
+
+  function panel(x, y, width, height, fill, stroke) {
+    roundedRect(x, y, width, height, 5);
+    ctx.fillStyle = fill;
     ctx.fill();
+    if (stroke) {
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+  }
+
+  function text(value, x, y, size, color, options) {
+    const opts = options || {};
+    ctx.save();
+    ctx.font = `${opts.weight || 500} ${size}px ${opts.font || "'DM Sans', 'Segoe UI', sans-serif"}`;
+    ctx.fillStyle = color;
+    ctx.textAlign = opts.align || 'left';
+    ctx.textBaseline = opts.baseline || 'alphabetic';
+    if (opts.spacing) ctx.letterSpacing = `${opts.spacing}px`;
+    if (opts.shadow) {
+      ctx.shadowColor = opts.shadow;
+      ctx.shadowBlur = opts.blur || 8;
+    }
+    ctx.fillText(value, x, y);
     ctx.restore();
   }
 
-  class AudioEngine {
-    constructor() {
-      this.context = null;
-      this.bubbleOscillator = null;
-      this.bubbleGain = null;
-    }
-
-    unlock() {
-      if (!this.context) {
-        const AudioContext = window.AudioContext || window.webkitAudioContext;
-        if (AudioContext) this.context = new AudioContext();
-      }
-      if (this.context?.state === 'suspended') this.context.resume();
-    }
-
-    tone(frequency, duration, type, volume, endFrequency) {
-      if (!this.context) return;
-      const oscillator = this.context.createOscillator();
-      const gain = this.context.createGain();
-      oscillator.type = type;
-      oscillator.frequency.setValueAtTime(frequency, this.context.currentTime);
-      if (endFrequency) oscillator.frequency.exponentialRampToValueAtTime(endFrequency, this.context.currentTime + duration);
-      gain.gain.setValueAtTime(volume, this.context.currentTime);
-      gain.gain.exponentialRampToValueAtTime(.001, this.context.currentTime + duration);
-      oscillator.connect(gain).connect(this.context.destination);
-      oscillator.start();
-      oscillator.stop(this.context.currentTime + duration);
-    }
-
-    noise(duration, volume, frequency) {
-      if (!this.context) return;
-      const size = Math.floor(this.context.sampleRate * duration);
-      const buffer = this.context.createBuffer(1, size, this.context.sampleRate);
-      const data = buffer.getChannelData(0);
-      for (let i = 0; i < size; i += 1) data[i] = Math.random() * 2 - 1;
-      const source = this.context.createBufferSource();
-      const filter = this.context.createBiquadFilter();
-      const gain = this.context.createGain();
-      source.buffer = buffer;
-      filter.type = 'lowpass';
-      filter.frequency.value = frequency;
-      gain.gain.setValueAtTime(volume, this.context.currentTime);
-      gain.gain.exponentialRampToValueAtTime(.001, this.context.currentTime + duration);
-      source.connect(filter).connect(gain).connect(this.context.destination);
-      source.start();
-    }
-
-    hiss() { this.noise(.38, .11, 1500); }
-    clink() { this.tone(1050, .24, 'sine', .09, 720); }
-    shatter() { this.noise(.62, .2, 4300); this.tone(170, .42, 'triangle', .12, 42); }
-    bubble(amount) {
-      if (!this.context) return;
-      if (!this.bubbleOscillator) {
-        this.bubbleOscillator = this.context.createOscillator();
-        this.bubbleGain = this.context.createGain();
-        this.bubbleOscillator.type = 'sine';
-        this.bubbleOscillator.frequency.value = 58;
-        this.bubbleGain.gain.value = 0;
-        this.bubbleOscillator.connect(this.bubbleGain).connect(this.context.destination);
-        this.bubbleOscillator.start();
-      }
-      this.bubbleGain.gain.setTargetAtTime(amount * .025, this.context.currentTime, .12);
-      this.bubbleOscillator.frequency.setTargetAtTime(42 + amount * 42, this.context.currentTime, .1);
-    }
-
-    reset() {
-      if (this.bubbleGain && this.context) this.bubbleGain.gain.setTargetAtTime(0, this.context.currentTime, .05);
+  // Instrument model
+  class BurnerNode {
+    constructor(shaftIndex, nodeIndex, glaze, target) {
+      this.shaftIndex = shaftIndex;
+      this.nodeIndex = nodeIndex;
+      this.glaze = glaze;
+      this.target = target;
+      this.boilTemp = 72 + random(-2, 2);
+      this.maxTemp = 104;
+      this.temp = 20;
+      this.pressure = 0;
+      this.locked = false;
+      this.dampened = false;
+      this.heatGrace = 0;
+      this.bubbleTimer = 0;
+      this.bubbles = [];
+      this.ventTimer = 0;
     }
   }
 
-  const audio = new AudioEngine();
+  class HypsometerTube {
+    constructor(index, nodes) {
+      this.index = index;
+      this.nodes = nodes;
+      this.elevation = 0;
+      this.pressurized = false;
+      this.cracked = false;
+    }
+  }
 
-  function createLevel(index) {
-    const config = LEVELS[index];
-    const targets = [150, 300, 450, 600, 750];
-    const spacing = 150;
-    const tubes = Array.from({ length: config.shafts }, (_, shaftIndex) => {
-      const x = WIDTH / 2 + (shaftIndex - (config.shafts - 1) / 2) * spacing - 26;
-      return new HypsometerTube(shaftIndex, x, targets[shaftIndex], config.nodes, config.glazes[shaftIndex]);
+  function initializeAudio() {
+    if (audio || !window.AudioContext) return;
+    const AudioCtor = window.AudioContext;
+    const context = new AudioCtor();
+    const buffer = context.createBuffer(1, context.sampleRate * 0.35, context.sampleRate);
+    const channel = buffer.getChannelData(0);
+    for (let i = 0; i < channel.length; i += 1) channel[i] = Math.random() * 2 - 1;
+    audio = { context, noise: buffer };
+  }
+
+  function playTone(frequency, duration, type, volume, endFrequency) {
+    if (!audio) return;
+    const oscillator = audio.context.createOscillator();
+    const gain = audio.context.createGain();
+    oscillator.type = type || 'sine';
+    oscillator.frequency.setValueAtTime(frequency, audio.context.currentTime);
+    if (endFrequency) oscillator.frequency.exponentialRampToValueAtTime(endFrequency, audio.context.currentTime + duration);
+    gain.gain.setValueAtTime(volume || 0.035, audio.context.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audio.context.currentTime + duration);
+    oscillator.connect(gain);
+    gain.connect(audio.context.destination);
+    oscillator.start();
+    oscillator.stop(audio.context.currentTime + duration);
+  }
+
+  function playSteam() {
+    if (!audio) return;
+    const source = audio.context.createBufferSource();
+    const filter = audio.context.createBiquadFilter();
+    const gain = audio.context.createGain();
+    source.buffer = audio.noise;
+    filter.type = 'lowpass';
+    filter.frequency.value = 1400;
+    gain.gain.setValueAtTime(0.09, audio.context.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audio.context.currentTime + 0.28);
+    source.connect(filter);
+    filter.connect(gain);
+    gain.connect(audio.context.destination);
+    source.start();
+    source.stop(audio.context.currentTime + 0.3);
+  }
+
+  function playBubble(temp) {
+    if (!audio) return;
+    const oscillator = audio.context.createOscillator();
+    const filter = audio.context.createBiquadFilter();
+    const gain = audio.context.createGain();
+    const duration = 0.18;
+    oscillator.type = 'triangle';
+    oscillator.frequency.setValueAtTime(115 + temp * 0.8, audio.context.currentTime);
+    oscillator.frequency.exponentialRampToValueAtTime(70, audio.context.currentTime + duration);
+    filter.type = 'lowpass';
+    filter.frequency.value = 420 + temp * 5;
+    gain.gain.setValueAtTime(0.004 + temp / 14000, audio.context.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audio.context.currentTime + duration);
+    oscillator.connect(filter);
+    filter.connect(gain);
+    gain.connect(audio.context.destination);
+    oscillator.start();
+    oscillator.stop(audio.context.currentTime + duration);
+  }
+
+  function playClink() {
+    playTone(1040, 0.23, 'triangle', 0.055, 570);
+    playTone(1580, 0.11, 'sine', 0.022, 880);
+  }
+
+  function playShatter() {
+    playSteam();
+    playTone(460, 0.5, 'sawtooth', 0.045, 90);
+    playTone(1950, 0.16, 'triangle', 0.025, 340);
+  }
+
+  function nodeAt(shaftIndex, nodeIndex) {
+    return tubes[shaftIndex] && tubes[shaftIndex].nodes[nodeIndex];
+  }
+
+  function currentNode() {
+    return nodeAt(selected.shaft, selected.node);
+  }
+
+  function activeTarget() {
+    return sequence[sequenceIndex] || null;
+  }
+
+  function nodeIsActive(node) {
+    const target = activeTarget();
+    return !!target && node.shaftIndex === target.shaft && node.nodeIndex === target.node;
+  }
+
+  function currentGlaze(level, shaftIndex, nodeIndex) {
+    if (level.glaze === 'cobalt') return 'cobalt';
+    if (level.glaze === 'ochre') return 'ochre';
+    return (shaftIndex + nodeIndex) % 2 === 0 ? 'cobalt' : 'ochre';
+  }
+
+  function resetLevel(index) {
+    if (state !== states.LEVEL_COMPLETE) totalCalibrationTime = 0;
+    activeLevel = clamp(index, 0, LEVELS.length - 1);
+    selectedLevel = activeLevel;
+    const level = LEVELS[activeLevel];
+    integrity = 3;
+    fogProgress = 0;
+    obscurationPercent = 0;
+    crossDraftTimer = level.crossDraftFrequency ? random(3, level.crossDraftFrequency) : 0;
+    crossDraft = 0;
+    crackTimer = level.crackRate ? random(2, 5) : 0;
+    screenShake = 0;
+    timeInLevel = 0;
+    gameOverReason = '';
+    heatHeld = false;
+    pointerHeld = false;
+    sequence = [];
+    sequenceIndex = 0;
+    cracks = [];
+    sparks = [];
+    heatPockets = [];
+    fogWisps = Array.from({ length: 10 }, (_, i) => ({
+      x: (i * 117) % 1100 - 70,
+      y: random(155, 415),
+      phase: random(0, Math.PI * 2),
+      width: random(75, 170),
+      speed: random(5, 16)
+    }));
+
+    tubes = Array.from({ length: level.shafts }, (_, shaftIndex) => {
+      const nodes = Array.from({ length: level.nodesPerShaft }, (_, nodeIndex) => {
+        const order = shaftIndex * level.nodesPerShaft + nodeIndex;
+        const target = level.targets[order] || 150 + order * 100;
+        const node = new BurnerNode(shaftIndex, nodeIndex, currentGlaze(level, shaftIndex, nodeIndex), target);
+        sequence.push({ shaft: shaftIndex, node: nodeIndex });
+        return node;
+      });
+      return new HypsometerTube(shaftIndex, nodes);
     });
-    return { ...config, index, indexToCalibrate: 0, tubes };
+    selected = { shaft: 0, node: 0 };
+    state = states.PLAYING;
+    initializeAudio();
+    if (audio && audio.context.state === 'suspended') audio.context.resume();
+    statusText.textContent = `${level.name}. ${level.special} Arrow keys select burners. Hold Space to heat; release in the boiling window to lock.`;
   }
 
-  function startLevel(index) {
-    if (game.state === 'MENU') game.totalTime = 0;
-    game.levelIndex = clamp(index, 0, LEVELS.length - 1);
-    game.level = createLevel(game.levelIndex);
-    game.state = 'PLAYING';
-    game.integrity = 3;
-    game.selected = { shaft: 0, node: 0 };
-    game.held = false;
-    game.pointerHeld = false;
-    game.cracks = [];
-    game.heatPockets = [];
-    game.pocketPairs = new Set();
-    game.bubbles = [];
-    game.sparks = [];
-    game.wind = [];
-    game.fogFront = -130;
-    game.fogRight = WIDTH + 130;
-    game.fogPercent = 0;
-    game.levelTime = 0;
-    game.gustTimer = 0;
-    game.gustLeft = 0;
-    game.crackTimer = random(2.5, 5);
-    game.shake = 0;
-    game.message = game.level.intro;
-    game.messageTimer = 3.4;
-    game.damageReason = '';
-    audio.reset();
+  function setSelected(shaftIndex, nodeIndex) {
+    selected.shaft = (shaftIndex + tubes.length) % tubes.length;
+    selected.node = (nodeIndex + tubes[selected.shaft].nodes.length) % tubes[selected.shaft].nodes.length;
   }
 
-  function getSelectedNode() {
-    return game.level?.tubes[game.selected.shaft]?.nodes[game.selected.node] || null;
+  function selectedNext(direction) {
+    const flattened = [];
+    tubes.forEach((tube, shaftIndex) => tube.nodes.forEach((node, nodeIndex) => {
+      flattened.push({ shaft: shaftIndex, node: nodeIndex });
+    }));
+    const index = flattened.findIndex(item => item.shaft === selected.shaft && item.node === selected.node);
+    const next = flattened[(index + direction + flattened.length) % flattened.length];
+    selected = { shaft: next.shaft, node: next.node };
   }
 
-  function allCalibrated() {
-    return game.level.tubes.every(tube => tube.locked);
+  function startHeating() {
+    if (state !== states.PLAYING) return;
+    const node = currentNode();
+    if (!node || node.locked || node.dampened) return;
+    heatHeld = true;
   }
 
-  function completeLevel() {
-    if (game.state !== 'PLAYING' || !allCalibrated()) return;
-    game.held = false;
-    game.state = 'LEVEL_COMPLETE';
-    game.totalTime += game.levelTime;
-    audio.clink();
+  function releaseHeating() {
+    if (!heatHeld) return;
+    heatHeld = false;
+    const node = currentNode();
+    if (!node || node.locked) return;
+    const inWindow = node.temp >= node.boilTemp - 2 && node.temp <= node.boilTemp + 9;
+    if (inWindow || node.heatGrace > 0) lockReading(node);
   }
 
-  function setMessage(text, duration = 1.5) {
-    game.message = text;
-    game.messageTimer = duration;
-  }
-
-  function releaseHeat() {
-    if (!game.held || game.state !== 'PLAYING') return;
-    game.held = false;
-    const node = getSelectedNode();
-    if (!node || node.dampened || node.tube.locked) return;
-    node.crackGrace = .35;
-    if (game.level.ordered && game.level.indexToCalibrate !== node.tube.index) {
-      setMessage('THE MASTER KILN REQUIRES ASCENDING ORDER', 1.8);
-      return;
+  function lockReading(node) {
+    if (node.locked || !nodeIsActive(node)) return;
+    node.locked = true;
+    node.pressure = 1;
+    node.temp = node.boilTemp;
+    node.dampened = false;
+    node.heatGrace = 0;
+    tubes[node.shaftIndex].elevation = node.target;
+    tubes[node.shaftIndex].pressurized = false;
+    playClink();
+    for (let i = 0; i < 8; i += 1) {
+      sparks.push({
+        x: tubeX(node.shaftIndex),
+        y: 350 + node.nodeIndex * 12,
+        vx: random(-45, 45),
+        vy: random(-85, -18),
+        life: random(0.25, 0.65),
+        maxLife: 0.65,
+        color: '#ffc16e'
+      });
     }
-    const margin = 5.5;
-    if (node.temp >= node.boilTemp - margin && node.temp <= node.boilTemp + 8) {
-      node.tube.reading = node.tube.target;
-      node.tube.locked = true;
-      node.temp = node.boilTemp;
-      node.tube.nodes.forEach(other => { other.dampened = true; });
-      createSparks(node.center.x, node.center.y, '#f3c477', 12);
-      audio.clink();
-      if (game.level.ordered) game.level.indexToCalibrate += 1;
-      setMessage(`SHAFT ${String(node.tube.index + 1).padStart(2, '0')} CALIBRATED · ${node.tube.target} M`, 2);
-      completeLevel();
-    } else if (node.temp < node.boilTemp - margin) {
-      setMessage('READING TOO COLD — HOLD A LITTLE LONGER', 1.2);
-    } else {
-      setMessage('MISSED THE BOIL WINDOW — VENT AND TRY AGAIN', 1.6);
-      audio.hiss();
+    sequenceIndex += 1;
+    const next = activeTarget();
+    if (next) selected = { shaft: next.shaft, node: next.node };
+    else {
+      state = activeLevel === LEVELS.length - 1 ? states.VICTORY : states.LEVEL_COMPLETE;
+      releaseAllInput();
+      statusText.textContent = state === states.VICTORY ? 'All four kilns calibrated. Victory.' : 'Calibration complete. Press Enter for the next kiln.';
     }
   }
 
-  function toggleDampening(node = getSelectedNode()) {
-    if (!node || node.tube.locked || game.state !== 'PLAYING') return;
-    node.dampened = !node.dampened;
-    if (node.dampened) {
+  function releaseAllInput() {
+    heatHeld = false;
+    pointerHeld = false;
+  }
+
+  function ventNode(node) {
+    if (!node || node.locked) return;
+    node.temp = Math.max(20, node.temp - 28);
+    node.pressure = Math.max(0, node.pressure - 0.45);
+    node.heatGrace = 0;
+    node.ventTimer = 0.35;
+    node.dampened = false;
+    tubes[node.shaftIndex].pressurized = false;
+    playSteam();
+  }
+
+  function dampenNode(node) {
+    if (!node || node.locked) return;
+    node.temp = 20;
+    node.pressure = 0;
+    node.heatGrace = 0;
+    node.dampened = true;
+    node.ventTimer = 0.35;
+    tubes[node.shaftIndex].pressurized = false;
+    releaseAllInput();
+    playTone(390, 0.12, 'triangle', 0.025, 250);
+  }
+
+  function damageChamber(reason, shaftIndex) {
+    integrity = Math.max(0, integrity - 1);
+    screenShake = 0.5;
+    playShatter();
+    const tube = resetShaftProgress(shaftIndex);
+    const centerX = tubeX(shaftIndex);
+    for (let i = 0; i < 20; i += 1) {
+      sparks.push({
+        x: centerX + random(-30, 30),
+        y: random(220, 395),
+        vx: random(-100, 100),
+        vy: random(-110, 50),
+        life: random(0.3, 0.9),
+        maxLife: 0.9,
+        color: i % 2 ? '#f08c44' : '#ffe0a2'
+      });
+    }
+    if (integrity <= 0) {
+      state = states.GAME_OVER;
+      gameOverReason = 'THE CHAMBER INTEGRITY SHATTERED';
+      releaseAllInput();
+      statusText.textContent = `Game over: ${gameOverReason}. Press R to restart.`;
+    }
+    return reason;
+  }
+
+  function resetShaftProgress(shaftIndex) {
+    const tube = tubes[shaftIndex];
+    if (!tube) return null;
+    tube.cracked = true;
+    tube.elevation = 0;
+    tube.pressurized = false;
+    tube.nodes.forEach(node => {
       node.temp = 20;
-      if (game.held) game.held = false;
-      audio.hiss();
-      setMessage('BURNER DAMPENED · PRESSURE RELEASED');
-    } else {
-      setMessage('BURNER RE-LIT · HANDLE WITH CARE');
+      node.pressure = 0;
+      node.heatGrace = 0;
+      node.dampened = false;
+      node.bubbles.length = 0;
+      node.locked = false;
+    });
+    sequenceIndex = Math.min(sequenceIndex, shaftIndex * tube.nodes.length);
+    if (sequence[sequenceIndex]) {
+      selected = { shaft: sequence[sequenceIndex].shaft, node: sequence[sequenceIndex].node };
     }
+    releaseAllInput();
+    return tube;
   }
 
-  function vent(node = getSelectedNode()) {
-    if (!node || node.tube.locked || game.state !== 'PLAYING') return;
-    node.temp = Math.max(20, node.temp - 25);
-    game.held = false;
-    createSparks(node.center.x, node.center.y - 12, '#ddd1bc', 5);
-    audio.hiss();
-    setMessage('STEAM VENTED');
+  function tubeX(index) {
+    const level = LEVELS[activeLevel];
+    const left = 130;
+    const right = 830;
+    const spacing = level.shafts === 1 ? 0 : (right - left) / (level.shafts - 1);
+    return level.shafts === 1 ? 480 : left + spacing * index;
   }
 
-  function damageChamber(tube, node, reason) {
-    if (node.damageLock > 0 || game.state !== 'PLAYING') return;
-    node.damageLock = 2.5;
-    node.temp = reason === 'overheat' ? 45 : Math.max(20, node.temp - 28);
-    if (reason === 'crack') node.tube.nodes.forEach(other => { if (!other.dampened) other.temp = Math.max(20, other.temp - 26); });
-    game.integrity -= 1;
-    game.shake = reason === 'overheat' ? 11 : 7;
-    createSparks(tube.x + tube.width / 2, tube.y + tube.height / 2, '#ff8147', 22);
-    audio.shatter();
-    setMessage(reason === 'overheat' ? 'GLAZE FRACTURED · CHAMBER INTEGRITY LOST' : 'THERMAL CRACK HIT · SHAFT VENTED', 2);
-    if (game.integrity <= 0) {
-      game.held = false;
-      game.damageReason = 'The chamber integrity shattered.';
-      game.state = 'GAME_OVER';
-      audio.reset();
-    }
-  }
-
-  function createSparks(x, y, color, count) {
+  // Kiln environment and thermal hazards
+  function spawnCrack() {
+    const x = random(80, 880);
+    const y = random(155, 370);
+    const direction = Math.random() < 0.5 ? -1 : 1;
+    const points = [{ x, y }];
+    let px = x;
+    let py = y;
+    const count = Math.floor(random(5, 9));
     for (let i = 0; i < count; i += 1) {
-      game.sparks.push({ x, y, vx: random(-85, 85), vy: random(-120, 35), life: random(.25, .75), maxLife: .75, color });
+      px += random(8, 24) * direction;
+      py -= random(9, 22);
+      points.push({ x: px, y: py });
     }
+    cracks.push({ points, life: 0, duration: random(4, 7), hit: new Set(), width: random(1.2, 2.4) });
   }
 
-  function update(dt) {
-    game.globalTime += dt;
-    game.shake = Math.max(0, game.shake - dt * 25);
-    game.messageTimer = Math.max(0, game.messageTimer - dt);
-    game.sparks.forEach(particle => {
-      particle.life -= dt;
-      particle.x += particle.vx * dt;
-      particle.y += particle.vy * dt;
-      particle.vy += 120 * dt;
-    });
-    game.sparks = game.sparks.filter(particle => particle.life > 0);
-
-    if (game.state !== 'PLAYING') return;
-    game.levelTime += dt;
-    const config = game.level;
-
-    if (config.index === 3) {
-      game.fogFront += config.fogSpeed * dt;
-      game.fogRight -= config.fogSpeed * dt;
-      game.fogPercent = clamp((game.fogFront - 180) / 3.05, 0, 100);
-    } else {
-      const gustBoost = game.gustLeft > 0 ? 2.1 : 1;
-      game.fogFront += config.fogSpeed * gustBoost * dt;
-      game.fogPercent = clamp(((game.fogFront + 130) / (WIDTH + 200)) * 100, 0, 100);
+  function crackIntersectsTube(crack, shaftIndex) {
+    const x = tubeX(shaftIndex);
+    const segmentCount = Math.floor((crack.points.length - 1) * clamp(crack.life / 0.8, 0, 1));
+    for (let i = 0; i < segmentCount; i += 1) {
+      if (segmentIntersectsRect(crack.points[i], crack.points[i + 1], x - 35, 145, x + 35, 405)) return true;
     }
-
-    if (config.gustEvery > 0) {
-      game.gustTimer += dt;
-      if (game.gustTimer >= config.gustEvery) {
-        game.gustTimer = 0;
-        game.gustLeft = 3.2;
-        setMessage('CROSS-DRAFT · INDICATORS OBSCURED', 2);
-        for (let i = 0; i < 15; i += 1) game.wind.push({ x: random(0, WIDTH), y: random(125, 465), vx: random(110, 230), life: random(.5, 1.2) });
-      }
-    }
-    game.gustLeft = Math.max(0, game.gustLeft - dt);
-    game.wind.forEach(streak => { streak.x += streak.vx * dt; streak.life -= dt; });
-    game.wind = game.wind.filter(streak => streak.life > 0 && streak.x < WIDTH + 30);
-
-    if (config.cracks > 0) {
-      game.crackTimer -= dt;
-      if (game.crackTimer <= 0) {
-        game.cracks.push(new ThermalCrack());
-        game.crackTimer = config.cracks * random(.72, 1.32);
-      }
-    }
-    game.cracks.forEach(crack => crack.update(dt));
-    game.cracks = game.cracks.filter(crack => crack.age < crack.life);
-    if (config.index === 3) updateHeatPockets(dt);
-
-    const selected = getSelectedNode();
-    config.tubes.forEach(tube => tube.nodes.forEach(node => node.update(dt, game.held && node === selected)));
-    if (selected) audio.bubble(selected.pressure);
-
-    game.bubbles.forEach(bubble => {
-      bubble.y -= bubble.speed * dt;
-      bubble.x += Math.sin(game.globalTime * 3 + bubble.y) * 5 * dt;
-      bubble.alpha -= dt * .12;
-    });
-    game.bubbles = game.bubbles.filter(bubble => bubble.y > 152 && bubble.alpha > 0);
-
-    game.cracks.forEach(crack => {
-      const visible = crack.visibleSegments();
-      for (const tube of config.tubes) {
-        if (tube.locked || tube.pressure <= .18 || tube.nodes.some(node => node.crackGrace > 0)) continue;
-        const rect = { left: tube.x - 4, right: tube.x + tube.width + 4, top: tube.y, bottom: tube.y + tube.height };
-        let hit = false;
-        for (let i = 0; i < visible; i += 1) {
-          if (segmentIntersectsRect(crack.points[i], crack.points[i + 1], rect)) { hit = true; break; }
-        }
-        if (hit) {
-          crack.age = crack.life;
-          damageChamber(tube, tube.nodes.find(node => !node.dampened && node.pressure > .18), 'crack');
-        }
-      }
-    });
-
-    if (game.fogPercent >= 100 && game.state === 'PLAYING') {
-      game.held = false;
-      game.damageReason = 'The drifting kiln fog swallowed the target markers.';
-      game.state = 'GAME_OVER';
-      audio.reset();
-    }
+    return false;
   }
 
-  function segmentIntersectsRect(a, b, rect) {
-    let t0 = 0;
-    let t1 = 1;
-    const dx = b.x - a.x;
-    const dy = b.y - a.y;
+  function segmentIntersectsRect(start, end, left, top, right, bottom) {
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    let minT = 0;
+    let maxT = 1;
     const p = [-dx, dx, -dy, dy];
-    const q = [a.x - rect.left, rect.right - a.x, a.y - rect.top, rect.bottom - a.y];
+    const q = [start.x - left, right - start.x, start.y - top, bottom - start.y];
     for (let i = 0; i < 4; i += 1) {
       if (p[i] === 0) {
         if (q[i] < 0) return false;
       } else {
         const ratio = q[i] / p[i];
-        if (p[i] < 0) t0 = Math.max(t0, ratio);
-        else t1 = Math.min(t1, ratio);
-        if (t0 > t1) return false;
+        if (p[i] < 0) minT = Math.max(minT, ratio);
+        else maxT = Math.min(maxT, ratio);
+        if (minT > maxT) return false;
       }
     }
     return true;
   }
 
-  function updateHeatPockets(dt) {
-    for (let first = 0; first < game.cracks.length; first += 1) {
-      const a = game.cracks[first];
-      for (let second = first + 1; second < game.cracks.length; second += 1) {
-        const b = game.cracks[second];
-        const key = `${Math.min(a.id, b.id)}:${Math.max(a.id, b.id)}`;
-        if (game.pocketPairs.has(key)) continue;
-        let intersection = null;
-        for (let i = 0; i < a.visibleSegments() && !intersection; i += 1) {
-          for (let j = 0; j < b.visibleSegments(); j += 1) {
-            intersection = segmentIntersection(a.points[i], a.points[i + 1], b.points[j], b.points[j + 1]);
-            if (intersection) break;
-          }
+  function updateFog(dt, level) {
+    const baseSpeed = level.fogSpeed;
+    if (level.crossDraftFrequency) {
+      crossDraftTimer -= dt;
+      if (crossDraftTimer <= 0) {
+        crossDraft = random(0.035, 0.065);
+        crossDraftTimer = random(level.crossDraftFrequency * 0.75, level.crossDraftFrequency * 1.25);
+        playTone(115, 0.42, 'sine', 0.015, 74);
+      }
+      if (crossDraft > 0) crossDraft = Math.max(0, crossDraft - dt * 0.045);
+    }
+    fogProgress = clamp(fogProgress + (baseSpeed + crossDraft) * dt, 0, 1);
+    const dual = !!level.strictOrder;
+    obscurationPercent = Math.min(100, Math.round(fogProgress * (dual ? 112 : 100)));
+    if (fogProgress >= 1) {
+      state = states.GAME_OVER;
+      gameOverReason = 'THE FOG CONSUMED THE TARGETS';
+      releaseAllInput();
+      statusText.textContent = `Game over: ${gameOverReason}. Press R to restart.`;
+    }
+    fogWisps.forEach(wisp => {
+      wisp.x += (wisp.speed + crossDraft * 550) * dt;
+      wisp.phase += dt * 0.55;
+      if (wisp.x - wisp.width > 1000) {
+        wisp.x = -wisp.width;
+        wisp.y = random(155, 415);
+      }
+    });
+  }
+
+  function updateNode(node, dt) {
+    node.ventTimer = Math.max(0, node.ventTimer - dt);
+    if (node.locked) return;
+
+    const active = nodeIsActive(node);
+    const heating = heatHeld && active && !node.dampened;
+    let heatRate = 17;
+    let coolRate = 7;
+    if (node.glaze === 'cobalt') {
+      heatRate *= 1.5;
+      coolRate *= 1.5;
+    } else {
+      heatRate *= 0.72;
+      coolRate *= 0.58;
+    }
+
+    if (heating) {
+      node.temp += heatRate * dt;
+      node.dampened = false;
+    } else {
+      node.temp -= coolRate * dt;
+    }
+    node.temp = clamp(node.temp, 20, node.maxTemp + 4);
+    node.pressure = clamp((node.temp - 25) / (node.boilTemp - 25), 0, 1.35);
+    if (node.temp >= node.boilTemp - 3 && node.temp <= node.boilTemp + 10) node.heatGrace = 0.55;
+    else node.heatGrace = Math.max(0, node.heatGrace - dt);
+
+    const level = LEVELS[activeLevel];
+    if (level.heatPockets) {
+      heatPockets.forEach(pocket => {
+        if (pocket.life > 0 && Math.abs(tubeX(node.shaftIndex) - pocket.x) < 70 && Math.abs(358 - pocket.y) < 90) {
+          node.temp += 4 * dt;
         }
-        if (intersection) {
-          game.pocketPairs.add(key);
-          game.heatPockets.push({ ...intersection, life: 4.5, maxLife: 4.5 });
-          createSparks(intersection.x, intersection.y, '#ff9a53', 9);
-        }
+      });
+    }
+
+    if (node.temp >= node.maxTemp) {
+      damageChamber('overheat', node.shaftIndex);
+      node.temp = 20;
+      node.pressure = 0;
+      node.dampened = false;
+      releaseAllInput();
+      return;
+    }
+
+    if (node.temp > node.boilTemp - 10) {
+      node.bubbleTimer -= dt;
+      if (node.bubbleTimer <= 0) {
+        node.bubbleTimer = random(0.1, 0.28);
+        node.bubbles.push({
+          x: random(-9, 9),
+          y: 0,
+          radius: random(1.5, 3.2),
+          speed: random(25, 48) + Math.max(0, node.temp - node.boilTemp) * 2
+        });
+        if (active && node.temp >= node.boilTemp - 4) playBubble(node.temp);
       }
     }
-
-    game.heatPockets.forEach(pocket => {
-      pocket.life -= dt;
-      game.level.tubes.forEach(tube => tube.nodes.forEach(node => {
-        if (!tube.locked && !node.dampened && Math.hypot(node.center.x - pocket.x, node.center.y - pocket.y) < 62) {
-          node.temp = Math.min(node.maxTemp + 5, node.temp + 4 * dt);
-        }
-      }));
+    node.bubbles.forEach(bubble => {
+      bubble.y -= bubble.speed * dt;
+      bubble.radius += dt * 0.5;
     });
-    game.heatPockets = game.heatPockets.filter(pocket => pocket.life > 0);
+    node.bubbles = node.bubbles.filter(bubble => bubble.y > -220);
   }
 
-  function segmentIntersection(a, b, c, d) {
-    const denominator = (a.x - b.x) * (c.y - d.y) - (a.y - b.y) * (c.x - d.x);
-    if (Math.abs(denominator) < .001) return null;
-    const determinantA = a.x * b.y - a.y * b.x;
-    const determinantB = c.x * d.y - c.y * d.x;
-    const x = (determinantA * (c.x - d.x) - (a.x - b.x) * determinantB) / denominator;
-    const y = (determinantA * (c.y - d.y) - (a.y - b.y) * determinantB) / denominator;
-    if (x < Math.min(a.x, b.x) || x > Math.max(a.x, b.x) || y < Math.min(a.y, b.y) || y > Math.max(a.y, b.y)) return null;
-    if (x < Math.min(c.x, d.x) || x > Math.max(c.x, d.x) || y < Math.min(c.y, d.y) || y > Math.max(c.y, d.y)) return null;
-    return { x, y };
-  }
-
-  function render() {
-    ctx.setTransform(canvas.width / WIDTH, 0, 0, canvas.height / HEIGHT, 0, 0);
-    ctx.clearRect(0, 0, WIDTH, HEIGHT);
-    ctx.save();
-    if (game.shake > 0 && game.state === 'PLAYING') ctx.translate(random(-game.shake, game.shake), random(-game.shake, game.shake));
-    drawChamber();
-    if (game.state === 'MENU') drawMenu();
-    else {
-      drawKilnScene();
-      drawHud();
-      if (game.state === 'LEVEL_COMPLETE') drawComplete();
-      if (game.state === 'GAME_OVER') drawGameOver();
-      if (game.state === 'VICTORY') drawVictory();
+  function updateCracks(dt, level) {
+    if (level.crackRate) {
+      crackTimer -= dt;
+      if (crackTimer <= 0) {
+        spawnCrack();
+        crackTimer = random(1 / (level.crackRate * 1.55), 1 / (level.crackRate * 0.72));
+      }
     }
-    ctx.restore();
+    cracks.forEach(crack => {
+      crack.life += dt;
+      if (crack.life > crack.duration * 0.65) return;
+      tubes.forEach((tube, shaftIndex) => {
+        if (crack.hit.has(shaftIndex) || !crackIntersectsTube(crack, shaftIndex)) return;
+        const vulnerable = tube.nodes.some(node => !node.locked && !node.dampened && node.temp > 42);
+        if (!vulnerable) return;
+        crack.hit.add(shaftIndex);
+        playSteam();
+        resetShaftProgress(shaftIndex);
+        screenShake = Math.max(screenShake, 0.2);
+        if (level.heatPockets) heatPockets.push({ x: tubeX(shaftIndex), y: 320, life: 4 });
+        for (let i = 0; i < 12; i += 1) {
+          sparks.push({
+            x: tubeX(shaftIndex) + random(-20, 20), y: random(225, 380),
+            vx: random(-70, 70), vy: random(-100, 20), life: 0.55, maxLife: 0.55, color: '#ffb858'
+          });
+        }
+      });
+    });
+    cracks = cracks.filter(crack => crack.life < crack.duration);
+    heatPockets.forEach(pocket => { pocket.life -= dt; });
+    heatPockets = heatPockets.filter(pocket => pocket.life > 0);
   }
 
-  function drawChamber() {
-    const background = ctx.createLinearGradient(0, 0, 0, HEIGHT);
-    background.addColorStop(0, '#281613');
-    background.addColorStop(.55, '#3a2019');
-    background.addColorStop(1, '#1b1110');
-    ctx.fillStyle = background;
-    ctx.fillRect(0, 0, WIDTH, HEIGHT);
+  function update(dt) {
+    if (state !== states.PLAYING) return;
+    const level = LEVELS[activeLevel];
+    timeInLevel += dt;
+    totalCalibrationTime += dt;
+    updateFog(dt, level);
+    tubes.forEach(tube => {
+      tube.nodes.forEach(node => updateNode(node, dt));
+      tube.pressurized = tube.nodes.some(node => !node.locked && node.temp > 42 && !node.dampened);
+    });
+    updateCracks(dt, level);
+    sparks.forEach(spark => {
+      spark.life -= dt;
+      spark.x += spark.vx * dt;
+      spark.y += spark.vy * dt;
+      spark.vy += 90 * dt;
+    });
+    sparks = sparks.filter(spark => spark.life > 0);
+    screenShake = Math.max(0, screenShake - dt);
+  }
 
-    const glow = ctx.createRadialGradient(WIDTH / 2, 370, 20, WIDTH / 2, 370, 500);
-    glow.addColorStop(0, 'rgba(224, 96, 42, .20)');
-    glow.addColorStop(1, 'rgba(224, 96, 42, 0)');
+  // Procedural kiln rendering
+  function drawBackground(time) {
+    const gradient = ctx.createLinearGradient(0, 70, 0, 455);
+    gradient.addColorStop(0, '#2b1915');
+    gradient.addColorStop(0.54, '#42241c');
+    gradient.addColorStop(1, '#281613');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 62, W, 395);
+
+    const glow = ctx.createRadialGradient(490, 360, 20, 490, 360, 500);
+    glow.addColorStop(0, 'rgba(230, 114, 55, .19)');
+    glow.addColorStop(0.55, 'rgba(170, 72, 39, .07)');
+    glow.addColorStop(1, 'rgba(0, 0, 0, .13)');
     ctx.fillStyle = glow;
-    ctx.fillRect(0, 0, WIDTH, HEIGHT);
+    ctx.fillRect(0, 62, W, 395);
 
-    ctx.save();
-    ctx.globalAlpha = .56;
-    for (let row = 0, y = 0; y < HEIGHT; row += 1, y += 34) {
-      const offset = row % 2 ? -42 : 0;
-      for (let x = offset; x < WIDTH; x += 84) {
-        ctx.fillStyle = row % 2 ? '#522d23' : '#48271f';
-        ctx.fillRect(x + 2, y + 2, 80, 31);
-        ctx.strokeStyle = 'rgba(14, 9, 8, .45)';
-        ctx.strokeRect(x + 2, y + 2, 80, 31);
-        ctx.fillStyle = 'rgba(234, 167, 112, .06)';
-        ctx.fillRect(x + 5, y + 4, 72, 1);
+    for (let row = 0; row < 9; row += 1) {
+      const y = 76 + row * 43;
+      const offset = row % 2 ? -31 : 0;
+      for (let x = offset - 80; x < W; x += 94) {
+        ctx.strokeStyle = 'rgba(17, 9, 8, .26)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x, y, 92, 42);
+        ctx.strokeStyle = 'rgba(210, 148, 105, .055)';
+        ctx.strokeRect(x + 1, y + 1, 90, 40);
+        if ((row * 7 + Math.round((x + 80) / 94)) % 5 === 0) {
+          ctx.fillStyle = 'rgba(236, 153, 94, .08)';
+          ctx.fillRect(x + 14, y + 11, 2, 2);
+          ctx.fillRect(x + 69, y + 29, 1, 1);
+        }
       }
     }
+
+    ctx.fillStyle = '#211310';
+    ctx.fillRect(0, 62, W, 31);
+    ctx.fillStyle = 'rgba(231, 173, 125, .12)';
+    ctx.fillRect(0, 92, W, 1);
+    const level = LEVELS[activeLevel];
+    const shafts = level ? level.shafts : 4;
+    for (let i = 0; i < shafts + 1; i += 1) {
+      const x = i === 0 ? 54 : i === shafts ? 906 : (tubeX(i - 1) + tubeX(i)) / 2;
+      const div = ctx.createLinearGradient(x - 3, 0, x + 3, 0);
+      div.addColorStop(0, 'rgba(15, 9, 8, .48)');
+      div.addColorStop(0.5, 'rgba(202, 132, 89, .14)');
+      div.addColorStop(1, 'rgba(15, 9, 8, .4)');
+      ctx.fillStyle = div;
+      ctx.fillRect(x - 3, 105, 6, 330);
+    }
+
+    ctx.fillStyle = '#1c100e';
+    ctx.fillRect(0, 437, W, 20);
+    ctx.fillStyle = 'rgba(224, 152, 103, .14)';
+    ctx.fillRect(0, 437, W, 1);
+    ctx.fillStyle = 'rgba(0,0,0,.2)';
+    for (let x = 25; x < W; x += 80) ctx.fillRect(x, 444, 43, 2);
+    drawEmbers(time);
+  }
+
+  function drawEmbers(time) {
+    for (let i = 0; i < 11; i += 1) {
+      const x = (i * 113 + time * (8 + i % 4) * 5) % 930 + 15;
+      const y = 405 - ((time * (14 + i % 5) * 8 + i * 41) % 265);
+      const alpha = 0.2 + 0.3 * Math.sin(time * 2 + i);
+      ctx.fillStyle = `rgba(255, 139, 66, ${Math.max(0.05, alpha)})`;
+      ctx.beginPath();
+      ctx.arc(x, y, i % 3 === 0 ? 1.6 : 1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  function drawTube(tube, time) {
+    const x = tubeX(tube.index);
+    const top = 143;
+    const bottom = 390;
+    const width = 60;
+    const activeNode = tube.nodes.some(node => nodeIsActive(node));
+    const totalLocked = tube.nodes.filter(node => node.locked).length;
+    const elevationMax = Math.max(1000, ...LEVELS[activeLevel].targets);
+    const levelHeight = totalLocked ? (tube.elevation / elevationMax) * 202 : 0;
+
+    ctx.save();
+    ctx.shadowColor = activeNode ? 'rgba(236, 117, 55, .3)' : 'transparent';
+    ctx.shadowBlur = activeNode ? 18 : 0;
+    const body = ctx.createLinearGradient(x - width / 2, 0, x + width / 2, 0);
+    body.addColorStop(0, 'rgba(213, 232, 224, .035)');
+    body.addColorStop(0.18, 'rgba(234, 249, 242, .1)');
+    body.addColorStop(0.5, 'rgba(166, 206, 194, .035)');
+    body.addColorStop(0.84, 'rgba(245, 248, 224, .14)');
+    body.addColorStop(1, 'rgba(180, 214, 203, .045)');
+    roundedRect(x - width / 2, top, width, bottom - top, 14);
+    ctx.fillStyle = body;
+    ctx.fill();
+    ctx.strokeStyle = tube.cracked ? 'rgba(255, 123, 64, .75)' : 'rgba(196, 224, 213, .5)';
+    ctx.lineWidth = 1.25;
+    ctx.stroke();
     ctx.restore();
 
-    ctx.fillStyle = 'rgba(12, 8, 8, .42)';
-    ctx.fillRect(0, 68, WIDTH, 42);
-    ctx.fillRect(0, 478, WIDTH, 62);
-    ctx.strokeStyle = 'rgba(217, 153, 99, .24)';
-    ctx.beginPath();
-    ctx.moveTo(0, 112); ctx.lineTo(WIDTH, 112);
-    ctx.moveTo(0, 478); ctx.lineTo(WIDTH, 478);
-    ctx.stroke();
-    ctx.fillStyle = 'rgba(226, 178, 127, .23)';
-    ctx.font = '9px "DM Mono", monospace';
-    ctx.letterSpacing = '3px';
-    ctx.textAlign = 'center';
-    ctx.fillText('G1244  ·  CERAMIC OBSERVATORY', WIDTH / 2, 97);
-    ctx.letterSpacing = '0px';
-  }
+    ctx.save();
+    roundedRect(x - 25, top + 8, 50, bottom - top - 15, 8);
+    ctx.clip();
+    if (levelHeight > 0) {
+      const waterTop = bottom - 13 - levelHeight;
+      const liquid = ctx.createLinearGradient(0, waterTop, 0, bottom);
+      liquid.addColorStop(0, '#ebb777');
+      liquid.addColorStop(0.3, '#ce7045');
+      liquid.addColorStop(1, 'rgba(155, 66, 42, .77)');
+      ctx.fillStyle = liquid;
+      ctx.fillRect(x - 25, waterTop, 50, bottom - waterTop);
+      ctx.fillStyle = 'rgba(255, 232, 174, .52)';
+      ctx.fillRect(x - 22, waterTop + 1, 44, 1.5);
+    }
 
-  function drawKilnScene() {
-    if (!game.level) return;
-    ctx.fillStyle = 'rgba(12, 8, 8, .24)';
-    game.level.tubes.forEach((tube, index) => {
-      const divider = index < game.level.tubes.length - 1 ? tube.x + 108 : null;
-      if (divider !== null) {
-        ctx.fillRect(divider, 126, 2, 338);
-        ctx.fillStyle = 'rgba(232, 179, 127, .07)';
-        ctx.fillRect(divider + 2, 126, 1, 338);
-        ctx.fillStyle = 'rgba(12, 8, 8, .24)';
+    tube.nodes.forEach((node, nodeIndex) => {
+      const nodeHeat = clamp((node.temp - 30) / 80, 0, 1);
+      if (!nodeHeat) return;
+      const heatGlow = ctx.createRadialGradient(x, bottom - 17, 2, x, bottom - 17, 44);
+      heatGlow.addColorStop(0, `rgba(255, 128, 48, ${nodeHeat * 0.28})`);
+      heatGlow.addColorStop(1, 'rgba(255, 91, 28, 0)');
+      ctx.fillStyle = heatGlow;
+      ctx.fillRect(x - 45, bottom - 65, 90, 60);
+      node.bubbles.forEach(bubble => {
+        const bx = x + bubble.x;
+        const by = bottom - 16 + bubble.y;
+        ctx.beginPath();
+        ctx.arc(bx, by, bubble.radius, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255, 221, 175, .38)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255, 243, 212, .62)';
+        ctx.lineWidth = 0.8;
+        ctx.stroke();
+      });
+      if (nodeIsActive(node) && node.temp > node.boilTemp - 7) {
+        ctx.strokeStyle = `rgba(255, 186, 114, ${0.08 + 0.06 * Math.sin(time * 20 + nodeIndex)})`;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.ellipse(x, bottom - 42, 17 + Math.sin(time * 14) * 2, 3, 0, 0, Math.PI * 2);
+        ctx.stroke();
       }
     });
+    ctx.restore();
 
-    game.bubbles.forEach(bubble => {
+    ctx.strokeStyle = 'rgba(243, 241, 214, .42)';
+    ctx.lineWidth = 1;
+    for (let tick = 0; tick <= 10; tick += 1) {
+      const y = bottom - 16 - tick * 20;
       ctx.beginPath();
-      ctx.strokeStyle = `rgba(243, 224, 192, ${bubble.alpha})`;
-      ctx.lineWidth = 1;
-      ctx.arc(bubble.x, bubble.y, bubble.radius, 0, TAU);
+      ctx.moveTo(x + 18, y);
+      ctx.lineTo(x + (tick % 2 === 0 ? 26 : 22), y);
       ctx.stroke();
-      ctx.beginPath();
-      ctx.fillStyle = `rgba(255,255,255,${bubble.alpha * .45})`;
-      ctx.arc(bubble.x - bubble.radius * .3, bubble.y - bubble.radius * .3, 1, 0, TAU);
-      ctx.fill();
-    });
-    game.heatPockets.forEach(pocket => {
-      const alpha = clamp(pocket.life / pocket.maxLife, 0, 1);
-      const glow = ctx.createRadialGradient(pocket.x, pocket.y, 2, pocket.x, pocket.y, 56);
-      glow.addColorStop(0, `rgba(255, 139, 62, ${alpha * .27})`);
-      glow.addColorStop(1, 'rgba(255, 111, 44, 0)');
-      ctx.fillStyle = glow;
-      ctx.fillRect(pocket.x - 56, pocket.y - 56, 112, 112);
-    });
-    game.level.tubes.forEach(tube => tube.draw());
-    drawHeatShimmer();
-    game.cracks.forEach(crack => crack.draw());
-    drawWind();
-    fogLayer.draw();
-    drawSparks();
-    drawTutorial();
+    }
+
+    drawCeramicCap(x, top - 5, width + 10, true);
+    drawCeramicCap(x, bottom - 2, width + 10, false);
+    text(String(tube.index + 1).padStart(2, '0'), x, 129, 9, '#c49b78', { align: 'center', font: "'DM Mono', monospace", spacing: 1 });
+    text(`${tube.elevation}m`, x + 38, bottom - levelHeight - 4, 8, tube.elevation ? '#f5cb91' : '#927763', { font: "'DM Mono', monospace" });
+
+    const active = activeTarget();
+    const nextForTube = active && active.shaft === tube.index ? nodeAt(active.shaft, active.node) : null;
+    if (nextForTube) drawTargetIndicator(x + width / 2 + 23, bottom - (nextForTube.target / elevationMax) * 202, nextForTube, time);
+
+    tube.nodes.forEach((node, nodeIndex) => drawBurner(node, x, nodeIndex, tube.nodes.length, time));
   }
 
-  function drawTargetIndicator(tube) {
-    const x = tube.x + tube.width + 9;
-    const y = tube.y + 38;
-    const covered = fogCovers(x, y) || (game.levelIndex === 2 && game.gustLeft > 0);
-    tube.targetAlpha = lerp(tube.targetAlpha, covered ? .22 : 1, .06);
-    ctx.save();
-    ctx.globalAlpha = tube.targetAlpha;
-    ctx.fillStyle = '#302016';
-    ctx.strokeStyle = '#c79a5e';
+  function drawCeramicCap(x, y, width, isTop) {
+    ctx.fillStyle = isTop ? '#b96745' : '#8f4935';
+    roundedRect(x - width / 2, y, width, 11, 3);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 205, 153, .52)';
     ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(36, 18, 14, .55)';
+    ctx.fillRect(x - width / 2 + 5, y + (isTop ? 8 : 1), width - 10, 2);
+    ctx.fillStyle = 'rgba(240, 186, 134, .52)';
+    ctx.fillRect(x - width / 2 + 3, y + 2, width - 6, 1);
+  }
+
+  function drawTargetIndicator(x, y, node, time) {
+    const fogAlpha = targetVisibility(x);
+    const activeGlow = nodeIsActive(node) ? 0.25 + 0.12 * Math.sin(time * 5) : 0.12;
+    ctx.save();
+    ctx.globalAlpha = fogAlpha;
+    ctx.shadowColor = 'rgba(247, 185, 92, .6)';
+    ctx.shadowBlur = nodeIsActive(node) ? 10 : 0;
+    ctx.fillStyle = '#bd8b4e';
     ctx.beginPath();
-    ctx.roundRect(x, y, 59, 39, 3);
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + 10, y - 6);
+    ctx.lineTo(x + 10, y + 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 219, 143, .78)';
+    ctx.stroke();
+    ctx.fillStyle = `rgba(252, 205, 114, ${activeGlow})`;
+    ctx.fillRect(x - 2, y - 1, 12, 2);
+    text(`${node.target}m`, x + 16, y + 3, 9, '#f4d29a', { font: "'DM Mono', monospace" });
+    ctx.restore();
+  }
+
+  function targetVisibility(x) {
+    const dual = LEVELS[activeLevel].strictOrder;
+    const front = fogProgress * 1050 - 160;
+    const covered = dual ? Math.max(front - x, front - (960 - x)) : front - x;
+    return clamp(1 - covered / 110, 0.16, 1);
+  }
+
+  function nodePosition(nodeIndex, total) {
+    const gap = Math.min(24, 58 / Math.max(1, total));
+    return { xOffset: (nodeIndex - (total - 1) / 2) * gap, y: 410 };
+  }
+
+  function drawBurner(node, shaftCenter, nodeIndex, total, time) {
+    const pos = nodePosition(nodeIndex, total);
+    const x = shaftCenter + pos.xOffset;
+    const y = pos.y;
+    const active = nodeIsActive(node);
+    const hot = clamp((node.temp - 30) / 65, 0, 1);
+    const cobalt = node.glaze === 'cobalt';
+    const trim = cobalt ? '#547b94' : '#d09a52';
+    const color = node.locked ? '#84ad91' : trim;
+
+    ctx.save();
+    if (active) {
+      ctx.shadowColor = node.temp > 48 ? '#f18a43' : 'rgba(232, 145, 83, .8)';
+      ctx.shadowBlur = node.temp > 48 ? 16 + hot * 8 : 10;
+    }
+    ctx.fillStyle = '#32201a';
+    ctx.strokeStyle = active ? '#f4bc76' : 'rgba(207, 165, 122, .52)';
+    ctx.lineWidth = active ? 1.7 : 1;
+    ctx.beginPath();
+    ctx.arc(x, y, active ? 12 : 10, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = '#e4bd7d';
-    ctx.font = '7px "DM Mono", monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText('TARGET', x + 29.5, y + 12);
-    ctx.fillStyle = tube.locked ? '#a7c398' : '#f1d8a4';
-    ctx.font = '11px "DM Mono", monospace';
-    ctx.fillText(tube.locked ? `${tube.target} M ✓` : `${tube.target} M`, x + 29.5, y + 28);
-    ctx.restore();
-  }
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(x, y, 5.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = node.locked ? '#d3e2be' : '#f1bb79';
+    ctx.beginPath();
+    ctx.arc(x, y, 2, 0, Math.PI * 2);
+    ctx.fill();
 
-  function drawHeatShimmer() {
-    const node = getSelectedNode();
-    if (!node || node.temp < node.boilTemp - 10 || node.dampened) return;
-    const intensity = clamp((node.temp - node.boilTemp + 10) / 30, 0, 1);
-    ctx.save();
-    ctx.strokeStyle = `rgba(255, 196, 128, ${intensity * .16})`;
-    ctx.lineWidth = 2;
-    for (let row = 0; row < 4; row += 1) {
-      const y = node.center.y - 23 - row * 7;
+    if (hot > 0.06 && !node.locked) {
+      const flameHeight = 7 + hot * 15 + Math.sin(time * 17 + nodeIndex) * 2;
+      ctx.globalAlpha = 0.36 + hot * 0.54;
+      ctx.fillStyle = cobalt ? '#79c7dc' : '#ff9b50';
+      ctx.shadowColor = ctx.fillStyle;
+      ctx.shadowBlur = 10 + hot * 10;
       ctx.beginPath();
-      for (let x = node.center.x - 13; x <= node.center.x + 13; x += 3) {
-        const offset = Math.sin(game.globalTime * 12 + x * .35 + row) * 2.4;
-        if (x === node.center.x - 13) ctx.moveTo(x, y + offset);
-        else ctx.lineTo(x, y + offset);
-      }
-      ctx.stroke();
-    }
-    ctx.restore();
-  }
-
-  function fogCovers(x, y) {
-    if (!game.level) return false;
-    if (game.level.index === 3) return x <= game.fogFront + 26 || x >= game.fogRight - 26;
-    return x <= game.fogFront + 15;
-  }
-
-  function drawHud() {
-    drawIntegrity();
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#e5cda9';
-    ctx.font = '10px "DM Mono", monospace';
-    ctx.fillText(`${String(game.levelIndex + 1).padStart(2, '0')}  /  ${game.level.name.toUpperCase()}`, WIDTH / 2, 35);
-    ctx.fillStyle = '#b29678';
-    const currentTarget = game.level.tubes[game.selected.shaft];
-    const currentReading = currentTarget.reading;
-    ctx.font = '9px "DM Mono", monospace';
-    ctx.fillText(`TARGET  ${currentTarget.target} M     ·     CURRENT  ${currentReading} M`, WIDTH / 2, 53);
-
-    const barX = 790;
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#c5a989';
-    ctx.font = '8px "DM Mono", monospace';
-    ctx.fillText('FOG', barX, 29);
-    ctx.fillStyle = '#281a16';
-    ctx.fillRect(barX + 30, 21, 91, 8);
-    ctx.fillStyle = game.fogPercent > 75 ? '#db6945' : '#bd9871';
-    ctx.fillRect(barX + 30, 21, 91 * game.fogPercent / 100, 8);
-    ctx.fillStyle = '#e6d3b5';
-    ctx.fillText(`${Math.floor(game.fogPercent)}%`, barX + 127, 29);
-    drawButton({ x: 854, y: 38, width: 70, height: 23, label: '[R] RESTART' }, game.pointer);
-
-    const node = getSelectedNode();
-    if (node) drawThermometer(node);
-    if (game.messageTimer > 0) {
-      ctx.textAlign = 'center';
-      ctx.font = '9px "DM Mono", monospace';
-      ctx.fillStyle = 'rgba(244, 216, 177, .9)';
-      ctx.fillText(game.message, WIDTH / 2, 466);
-    }
-    if (game.gustLeft > 0) {
-      ctx.textAlign = 'center';
-      ctx.fillStyle = `rgba(241, 208, 155, ${.55 + Math.sin(game.globalTime * 16) * .2})`;
-      ctx.font = '8px "DM Mono", monospace';
-      ctx.fillText('CROSS-DRAFT ACTIVE', WIDTH / 2, 126);
-    }
-  }
-
-  function drawIntegrity() {
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#c5a989';
-    ctx.font = '8px "DM Mono", monospace';
-    ctx.fillText('CHAMBER INTEGRITY', 28, 29);
-    for (let i = 0; i < 3; i += 1) {
-      const x = 35 + i * 19;
-      ctx.save();
-      ctx.translate(x, 47);
-      ctx.fillStyle = i < game.integrity ? '#c97950' : '#4a3028';
-      ctx.strokeStyle = i < game.integrity ? '#e5b176' : '#745345';
-      ctx.beginPath();
-      ctx.moveTo(0, -7);
-      ctx.lineTo(7, -3);
-      ctx.lineTo(6, 5);
-      ctx.lineTo(0, 9);
-      ctx.lineTo(-6, 5);
-      ctx.lineTo(-7, -3);
+      ctx.moveTo(x - 5, y - 8);
+      ctx.quadraticCurveTo(x - 10, y - flameHeight, x, y - flameHeight - 2);
+      ctx.quadraticCurveTo(x + 10, y - flameHeight, x + 5, y - 8);
       ctx.closePath();
       ctx.fill();
+    }
+    ctx.restore();
+
+    if (active) {
+      ctx.strokeStyle = 'rgba(255, 206, 137, .65)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(x, y, 17 + Math.sin(time * 5) * 1.5, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.restore();
+    }
+    const label = node.locked ? 'LOCKED' : `${Math.round(node.temp)}°`;
+    text(label, x, y + 23, 8, node.locked ? '#a8c8a9' : hot > 0.3 ? '#ffc382' : '#c1a28a', {
+      align: 'center', font: "'DM Mono', monospace"
+    });
+    if (active) {
+      text(`N${nodeIndex + 1}`, x, y + 35, 7, '#cba980', { align: 'center', font: "'DM Mono', monospace" });
     }
   }
 
-  function drawThermometer(node) {
-    const x = 36;
-    const y = 430;
-    ctx.fillStyle = 'rgba(16, 11, 9, .65)';
-    ctx.fillRect(x - 7, y - 33, 134, 30);
-    ctx.fillStyle = '#c4a987';
-    ctx.textAlign = 'left';
-    ctx.font = '8px "DM Mono", monospace';
-    ctx.fillText(`BURNER ${node.glaze.toUpperCase()}  ·  ${Math.round(node.temp)}°C`, x, y - 20);
-    ctx.fillStyle = '#3a251d';
-    ctx.fillRect(x, y - 11, 92, 4);
-    const safeStart = 92 * (node.boilTemp - 5.5) / node.maxTemp;
-    const safeWidth = 92 * 13.5 / node.maxTemp;
-    ctx.fillStyle = 'rgba(190, 161, 98, .5)';
-    ctx.fillRect(x + safeStart, y - 12, safeWidth, 6);
-    ctx.fillStyle = node.dampened ? '#91a59a' : node.temp > node.boilTemp + 8 ? '#ec6543' : '#f2b66e';
-    ctx.fillRect(x, y - 11, 92 * node.temp / node.maxTemp, 4);
-    ctx.fillStyle = '#ad9174';
-    ctx.textAlign = 'left';
-    ctx.font = '7px "DM Mono", monospace';
-    ctx.fillText(node.dampened ? 'DAMPENED' : 'S  VENT  ·  SHIFT  DAMPEN', x, y + 2);
+  function drawCracks() {
+    cracks.forEach(crack => {
+      const alpha = Math.min(1, (crack.duration - crack.life) / 0.8);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = '#ff7138';
+      ctx.shadowColor = '#ff5a23';
+      ctx.shadowBlur = 11;
+      ctx.lineWidth = crack.width;
+      ctx.beginPath();
+      const segmentCount = Math.floor((crack.points.length - 1) * clamp(crack.life / 0.8, 0, 1));
+      crack.points.slice(0, segmentCount + 1).forEach((point, index) => {
+        if (index === 0) ctx.moveTo(point.x, point.y);
+        else ctx.lineTo(point.x, point.y);
+      });
+      ctx.stroke();
+      ctx.shadowBlur = 3;
+      ctx.strokeStyle = 'rgba(255, 207, 128, .82)';
+      ctx.lineWidth = 0.7;
+      ctx.stroke();
+      ctx.restore();
+    });
+    heatPockets.forEach(pocket => {
+      ctx.save();
+      ctx.globalAlpha = Math.min(0.45, pocket.life / 8);
+      const glow = ctx.createRadialGradient(pocket.x, pocket.y, 3, pocket.x, pocket.y, 68);
+      glow.addColorStop(0, 'rgba(255, 118, 45, .55)');
+      glow.addColorStop(1, 'rgba(255, 91, 30, 0)');
+      ctx.fillStyle = glow;
+      ctx.fillRect(pocket.x - 70, pocket.y - 70, 140, 140);
+      ctx.restore();
+    });
   }
 
-  function drawButton(button, pointer) {
-    const hovered = pointer.x >= button.x && pointer.x <= button.x + button.width && pointer.y >= button.y && pointer.y <= button.y + button.height;
-    ctx.fillStyle = hovered ? 'rgba(204, 139, 84, .25)' : 'rgba(39, 25, 19, .78)';
-    ctx.strokeStyle = hovered ? '#e0b47b' : 'rgba(196, 148, 103, .56)';
-    ctx.lineWidth = 1;
-    ctx.fillRect(button.x, button.y, button.width, button.height);
-    ctx.strokeRect(button.x, button.y, button.width, button.height);
-    ctx.fillStyle = hovered ? '#ffddb0' : '#d6bd9a';
-    ctx.textAlign = 'center';
-    ctx.font = '8px "DM Mono", monospace';
-    ctx.fillText(button.label, button.x + button.width / 2, button.y + button.height / 2 + 3);
-  }
-
-  function drawTutorial() {
-    if (game.levelIndex !== 0 || game.levelTime > 13) return;
+  function drawFog(time) {
+    const level = LEVELS[activeLevel];
+    const front = fogProgress * 1050 - 180;
+    const alpha = 0.1 + fogProgress * 0.22;
     ctx.save();
-    ctx.fillStyle = 'rgba(17, 12, 10, .78)';
-    ctx.strokeStyle = 'rgba(217, 176, 127, .36)';
-    ctx.fillRect(605, 374, 243, 55);
-    ctx.strokeRect(605, 374, 243, 55);
-    ctx.fillStyle = '#e5c9a2';
-    ctx.textAlign = 'left';
-    ctx.font = '8px "DM Mono", monospace';
-    ctx.fillText('HOLD SPACE / LEFT CLICK TO HEAT', 617, 391);
-    ctx.fillText('RELEASE IN THE GOLD BOIL WINDOW', 617, 405);
-    ctx.fillText('LOCK THE SHAFT READING', 617, 419);
+    ctx.globalCompositeOperation = 'screen';
+    fogWisps.forEach(wisp => {
+      const x = front + (wisp.x % 320) - 100;
+      const y = wisp.y + Math.sin(wisp.phase + time) * 9;
+      const cloud = ctx.createRadialGradient(x, y, 8, x, y, wisp.width);
+      cloud.addColorStop(0, `rgba(197, 182, 161, ${alpha})`);
+      cloud.addColorStop(0.58, `rgba(185, 173, 155, ${alpha * 0.52})`);
+      cloud.addColorStop(1, 'rgba(185, 173, 155, 0)');
+      ctx.fillStyle = cloud;
+      ctx.fillRect(x - wisp.width, y - wisp.width * 0.5, wisp.width * 2, wisp.width);
+    });
+    if (level.strictOrder) {
+      const rightFront = 960 - front;
+      fogWisps.forEach((wisp, index) => {
+        const x = rightFront - (wisp.x % 260);
+        const y = wisp.y + Math.sin(wisp.phase + time + 2) * 9;
+        const cloud = ctx.createRadialGradient(x, y, 8, x, y, wisp.width);
+        cloud.addColorStop(0, `rgba(197, 182, 161, ${alpha})`);
+        cloud.addColorStop(1, 'rgba(185, 173, 155, 0)');
+        ctx.fillStyle = cloud;
+        ctx.fillRect(x - wisp.width, y - wisp.width / 2, wisp.width * 2, wisp.width);
+        if (index === 0) ctx.fillRect(0, 150, 1, 1);
+      });
+    }
     ctx.restore();
   }
 
-  function drawWind() {
-    game.wind.forEach(streak => {
-      ctx.strokeStyle = `rgba(239, 209, 171, ${clamp(streak.life, 0, 1) * .45})`;
-      ctx.lineWidth = 1;
+  function drawWindStreaks(time) {
+    if (crossDraft <= 0.01) return;
+    ctx.save();
+    ctx.globalAlpha = Math.min(0.7, crossDraft * 11);
+    ctx.strokeStyle = 'rgba(233, 208, 175, .55)';
+    ctx.lineWidth = 1;
+    for (let i = 0; i < 13; i += 1) {
+      const y = 145 + (i * 23) % 270;
+      const x = (i * 113 + time * 150) % 980 - 15;
       ctx.beginPath();
-      ctx.moveTo(streak.x, streak.y);
-      ctx.lineTo(streak.x - 20, streak.y);
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + 18 + crossDraft * 190, y + Math.sin(time * 4 + i) * 2);
       ctx.stroke();
-    });
+    }
+    ctx.restore();
   }
 
   function drawSparks() {
-    game.sparks.forEach(particle => {
-      ctx.globalAlpha = clamp(particle.life / particle.maxLife, 0, 1);
-      ctx.fillStyle = particle.color;
-      ctx.shadowColor = particle.color;
-      ctx.shadowBlur = 8;
-      ctx.fillRect(particle.x, particle.y, 2, 2);
+    sparks.forEach(spark => {
+      ctx.save();
+      ctx.globalAlpha = clamp(spark.life / spark.maxLife, 0, 1);
+      ctx.fillStyle = spark.color;
+      ctx.shadowColor = spark.color;
+      ctx.shadowBlur = 9;
+      ctx.beginPath();
+      ctx.arc(spark.x, spark.y, 1.4 + (spark.life / spark.maxLife), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
     });
-    ctx.globalAlpha = 1;
-    ctx.shadowBlur = 0;
   }
 
-  function drawMenu() {
-    ctx.fillStyle = 'rgba(12, 8, 7, .66)';
-    ctx.fillRect(0, 0, WIDTH, HEIGHT);
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#d89162';
-    ctx.font = '10px "DM Mono", monospace';
-    ctx.letterSpacing = '5px';
-    ctx.fillText('KILN OBSERVATORY  ·  FIELD MANUAL 1244', WIDTH / 2, 131);
-    ctx.letterSpacing = '0px';
-    ctx.fillStyle = '#f1dfc2';
-    ctx.font = 'bold 43px "Playfair Display", Georgia, serif';
-    ctx.fillText('Ceramic Hypsometer', WIDTH / 2, 192);
-    ctx.fillStyle = '#c3a887';
-    ctx.font = '10px "DM Mono", monospace';
-    ctx.fillText('BOIL · CALIBRATE · SURVIVE THE FOG', WIDTH / 2, 221);
-    ctx.fillStyle = '#aa9277';
-    ctx.font = '9px "DM Mono", monospace';
-    ctx.fillText('SELECT A FIRING', WIDTH / 2, 285);
+  // Instrument panel and overlays
+  function drawHUD() {
+    const level = LEVELS[activeLevel];
+    ctx.fillStyle = '#1d110f';
+    ctx.fillRect(0, 0, W, 62);
+    ctx.fillStyle = 'rgba(217, 153, 106, .25)';
+    ctx.fillRect(0, 61, W, 1);
 
+    text('CHAMBER INTEGRITY', 28, 20, 8, '#a98b74', { font: "'DM Mono', monospace", spacing: 1 });
+    for (let i = 0; i < 3; i += 1) drawIntegrityIcon(31 + i * 23, 40, i < integrity);
+
+    const target = activeTarget();
+    const current = tubes[selected.shaft];
+    const targetValue = target ? nodeAt(target.shaft, target.node).target : '—';
+    text('TARGET / CURRENT ELEVATION', W / 2, 17, 8, '#987c68', { align: 'center', font: "'DM Mono', monospace", spacing: 1 });
+    text(`${targetValue}m`, W / 2 - 18, 43, 19, '#e8c48f', { align: 'right', weight: 600, font: "'DM Mono', monospace" });
+    text('/', W / 2, 42, 13, '#815c46', { align: 'center', font: "'DM Mono', monospace" });
+    text(`${current ? current.elevation : 0}m`, W / 2 + 18, 43, 19, '#d6a77a', { weight: 600, font: "'DM Mono', monospace" });
+    text(`SHAFT ${String(selected.shaft + 1).padStart(2, '0')}`, W / 2, 56, 7, '#987c68', { align: 'center', font: "'DM Mono', monospace", spacing: 1 });
+
+    text(`FOG ${String(obscurationPercent).padStart(2, '0')}%`, 757, 19, 8, '#c2a18a', { font: "'DM Mono', monospace", spacing: 1 });
+    panel(757, 27, 128, 5, 'rgba(226, 189, 154, .12)', 'rgba(222, 181, 139, .25)');
+    panel(758, 28, 126 * obscurationPercent / 100, 3, obscurationPercent > 75 ? '#d8643f' : '#b98556');
+    panel(894, 12, 46, 34, 'rgba(69, 39, 29, .75)', 'rgba(193, 139, 97, .35)');
+    text('R', 917, 29, 12, '#edc795', { align: 'center', weight: 700, font: "'DM Mono', monospace" });
+    text('RESTART', 917, 40, 6, '#a98770', { align: 'center', font: "'DM Mono', monospace", spacing: 0.5 });
+
+    ctx.fillStyle = 'rgba(24, 14, 12, .91)';
+    ctx.fillRect(0, 457, W, 83);
+    ctx.fillStyle = 'rgba(216, 152, 105, .23)';
+    ctx.fillRect(0, 457, W, 1);
+    text(`${String(activeLevel + 1).padStart(2, '0')}  /  ${level.name}`, 28, 477, 9, '#ddbb91', { font: "'DM Mono', monospace", spacing: 0.7 });
+
+    const node = currentNode();
+    const tempLabel = node ? `${Math.round(node.temp)}°` : '--';
+    const boil = node ? `${Math.round(node.boilTemp)}°` : '--';
+    text('SELECTED BURNER', 28, 500, 7, '#947660', { font: "'DM Mono', monospace", spacing: 1 });
+    text(`S${selected.shaft + 1} · N${selected.node + 1}`, 28, 519, 12, node && node.glaze === 'cobalt' ? '#95c1ce' : '#e5b675', { font: "'DM Mono', monospace" });
+
+    text('TEMPERATURE', 225, 500, 7, '#947660', { font: "'DM Mono', monospace", spacing: 1 });
+    text(tempLabel, 225, 520, 17, node && node.temp >= node.boilTemp - 5 ? '#ffb873' : '#e6d1b3', { font: "'DM Mono', monospace" });
+    panel(273, 509, 120, 5, 'rgba(226, 189, 154, .12)', 'rgba(222, 181, 139, .2)');
+    panel(274, 510, 118 * (node ? clamp(node.temp / node.maxTemp, 0, 1) : 0), 3, node && node.temp >= node.boilTemp - 5 ? '#e78147' : '#b48c64');
+    const boilX = 274 + 118 * (node ? node.boilTemp / node.maxTemp : 0.7);
+    ctx.fillStyle = '#f1d09a';
+    ctx.fillRect(boilX, 506, 1, 11);
+    text(`BOIL ${boil}`, 274, 529, 7, '#ab9078', { font: "'DM Mono', monospace" });
+
+    const label = node && node.locked ? 'READING LOCKED' : node && node.dampened ? 'DAMPENED' : node && node.temp > node.boilTemp - 7 ? 'RELEASE TO LOCK' : 'HEAT TO BOIL';
+    const badgeColor = node && node.temp > node.boilTemp - 7 ? '#d5834d' : '#61483a';
+    panel(426, 493, 125, 29, 'rgba(56, 34, 26, .8)', 'rgba(190, 132, 87, .3)');
+    ctx.fillStyle = badgeColor;
+    ctx.beginPath();
+    ctx.arc(440, 507, 3, 0, Math.PI * 2);
+    ctx.fill();
+    text(label, 449, 510, 8, '#e3c39b', { font: "'DM Mono', monospace", spacing: 0.5 });
+
+    text('GLAZE', 587, 500, 7, '#947660', { font: "'DM Mono', monospace", spacing: 1 });
+    const isCobalt = node && node.glaze === 'cobalt';
+    text(isCobalt ? 'COBALT' : 'OCHRE', 587, 519, 10, isCobalt ? '#93c4d2' : '#e2b56f', { font: "'DM Mono', monospace" });
+    text(isCobalt ? 'QUICK / QUICK' : 'SLOW / RETENTIVE', 587, 530, 6, '#8e7563', { font: "'DM Mono', monospace", spacing: 0.4 });
+
+    const lockedCount = tubes.reduce((sum, tube) => sum + tube.nodes.filter(item => item.locked).length, 0);
+    text('CALIBRATION', 755, 500, 7, '#947660', { font: "'DM Mono', monospace", spacing: 1 });
+    text(`${lockedCount} / ${sequence.length}`, 755, 519, 12, '#e3c39b', { font: "'DM Mono', monospace" });
+
+    ctx.fillStyle = 'rgba(130, 100, 76, .9)';
+    ctx.fillRect(28, 536, 905, 1);
+    text('← → SHAFT     ↑ ↓ BURNER', 30, 451, 7, '#9d806a', { font: "'DM Mono', monospace", spacing: 0.6 });
+    text('HOLD SPACE / CLICK  ·  RELEASE AT BOIL  ·  S VENT  ·  SHIFT DAMPEN', 932, 451, 7, '#9d806a', { align: 'right', font: "'DM Mono', monospace", spacing: 0.4 });
+  }
+
+  function drawIntegrityIcon(x, y, full) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.fillStyle = full ? '#bd7050' : 'rgba(112, 71, 57, .22)';
+    ctx.strokeStyle = full ? '#e0a17a' : 'rgba(191, 129, 102, .36)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(-7, -6);
+    ctx.lineTo(5, -6);
+    ctx.lineTo(7, -2);
+    ctx.lineTo(6, 6);
+    ctx.lineTo(-6, 6);
+    ctx.lineTo(-7, -2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawMenu(time) {
+    drawBackground(time);
+    tubes.forEach(tube => drawTube(tube, time));
+    drawFog(time);
+    panel(0, 0, W, 62, 'rgba(26, 15, 13, .94)');
+    text('G1244  /  FIELD INSTRUMENTS', 34, 28, 9, '#c69a72', { font: "'DM Mono', monospace", spacing: 1.5 });
+    text('A PRACTICE IN PRESSURE & PATIENCE', 926, 29, 8, '#977963', { align: 'right', font: "'DM Mono', monospace", spacing: 1 });
+
+    ctx.fillStyle = 'rgba(19, 12, 10, .77)';
+    ctx.fillRect(0, 62, W, 395);
+    ctx.strokeStyle = 'rgba(215, 164, 120, .25)';
+    ctx.strokeRect(54, 91, 852, 338);
+    text('ROYAL KILN WORKS   ·   ALTITUDE DIVISION', 480, 128, 8, '#d09362', { align: 'center', font: "'DM Mono', monospace", spacing: 2 });
+    text('CERAMIC', 480, 187, 39, '#f0d4ae', { align: 'center', weight: 600, font: "'Playfair Display', Georgia, serif", spacing: 3 });
+    text('HYPSOMETER', 480, 231, 39, '#f0d4ae', { align: 'center', weight: 600, font: "'Playfair Display', Georgia, serif", spacing: 3 });
+    ctx.fillStyle = '#ac5737';
+    ctx.fillRect(440, 251, 80, 1);
+    text('CALIBRATE THE MOUNTAIN. SURVIVE THE KILN.', 480, 274, 9, '#c79e7c', { align: 'center', font: "'DM Mono', monospace", spacing: 1 });
+
+    text('SELECT A FIRING', 480, 307, 8, '#aa8c73', { align: 'center', font: "'DM Mono', monospace", spacing: 1.5 });
     LEVELS.forEach((level, index) => {
-      const x = 296 + index * 94;
-      const button = { x, y: 301, width: 76, height: 49, label: `0${index + 1}` };
-      const hovered = game.pointer.x >= x && game.pointer.x <= x + 76 && game.pointer.y >= 301 && game.pointer.y <= 350;
-      ctx.fillStyle = game.selectedLevel === index ? 'rgba(197, 116, 68, .33)' : hovered ? 'rgba(170, 116, 76, .2)' : 'rgba(40, 27, 21, .85)';
-      ctx.strokeStyle = game.selectedLevel === index ? '#e5b778' : '#795941';
-      ctx.fillRect(x, 301, 76, 49);
-      ctx.strokeRect(x, 301, 76, 49);
-      ctx.fillStyle = '#f1d8ad';
-      ctx.font = '17px "DM Mono", monospace';
-      ctx.fillText(`0${index + 1}`, x + 38, 324);
-      ctx.fillStyle = '#b99b78';
-      ctx.font = '7px "DM Mono", monospace';
-      ctx.fillText(level.name.toUpperCase(), x + 38, 340);
+      const x = 250 + index * 155;
+      const isSelected = selectedLevel === index;
+      panel(x, 321, 140, 43, isSelected ? 'rgba(135, 64, 42, .68)' : 'rgba(63, 39, 30, .75)', isSelected ? 'rgba(231, 163, 106, .75)' : 'rgba(196, 145, 104, .28)');
+      text(`0${index + 1}`, x + 17, 339, 8, isSelected ? '#ffc484' : '#bd9878', { font: "'DM Mono', monospace" });
+      text(level.name, x + 17, 353, 8, isSelected ? '#f0d7b6' : '#b89b81', { font: "'DM Mono', monospace" });
+    });
+    text('ENTER  /  BEGIN', 480, 392, 9, '#f1c58f', { align: 'center', font: "'DM Mono', monospace", spacing: 1.2, shadow: '#c86e3d', blur: 8 });
+    text('↑ ↓ CHOOSE LEVEL', 480, 411, 7, '#9d8069', { align: 'center', font: "'DM Mono', monospace", spacing: 1 });
+
+    const tips = [
+      { x: 91, y: 114, title: 'THE BURNER', copy: 'Hold to raise the mercury.' },
+      { x: 655, y: 164, title: 'THE BOILING ZONE', copy: 'Release at the gold mark.' },
+      { x: 774, y: 265, title: 'THE TARGET', copy: 'Remember your elevation.' }
+    ];
+    tips.forEach((tip, index) => {
+      const pulse = 0.4 + Math.sin(time * 2 + index) * 0.13;
+      ctx.fillStyle = `rgba(229, 151, 83, ${pulse})`;
+      ctx.beginPath();
+      ctx.arc(tip.x, tip.y, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+      text(tip.title, tip.x + 10, tip.y + 2, 7, '#d8a678', { font: "'DM Mono', monospace", spacing: 0.5 });
+      text(tip.copy, tip.x + 10, tip.y + 14, 7, '#987b67', { font: "'DM Sans', sans-serif" });
     });
 
-    ctx.fillStyle = '#f0d7b2';
-    ctx.font = '10px "DM Mono", monospace';
-    ctx.fillText('PRESS ENTER TO ENTER THE KILN', WIDTH / 2, 394);
-    ctx.fillStyle = '#a98e71';
-    ctx.font = '8px "DM Mono", monospace';
-    ctx.fillText('ARROWS SELECT  ·  SPACE HEATS  ·  S VENTS  ·  SHIFT DAMPENS', WIDTH / 2, 417);
-    ctx.fillText('Aim for the gold temperature band, then let go to lock a reading.', WIDTH / 2, 434);
-
-    ctx.fillStyle = 'rgba(215, 187, 150, .85)';
-    ctx.font = 'italic 9px Georgia, serif';
-    ctx.fillText('“The liquid climbs as the water nears its boil. Trust the column.”', WIDTH / 2, 478);
+    ctx.fillStyle = 'rgba(24, 14, 12, .91)';
+    ctx.fillRect(0, 457, W, 83);
+    ctx.fillStyle = 'rgba(216, 152, 105, .23)';
+    ctx.fillRect(0, 457, W, 1);
+    text('A FIELD GUIDE TO THE FOUR MASTER KILNS', 30, 487, 9, '#d5b08a', { font: "'DM Mono', monospace", spacing: 0.7 });
+    text('SPACE / CLICK  HEAT', 30, 512, 8, '#c39a77', { font: "'DM Mono', monospace" });
+    text('RELEASE  LOCK READING', 290, 512, 8, '#c39a77', { font: "'DM Mono', monospace" });
+    text('S  VENT', 570, 512, 8, '#c39a77', { font: "'DM Mono', monospace" });
+    text('SHIFT  DAMPEN', 727, 512, 8, '#c39a77', { font: "'DM Mono', monospace" });
+    text('A RECORD OF THE ROYAL SOCIETY  ·  1884', 930, 531, 7, '#876c5b', { align: 'right', font: "'DM Mono', monospace", spacing: 0.6 });
   }
 
-  function drawComplete() {
-    drawOverlay();
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#efc983';
-    ctx.font = '10px "DM Mono", monospace';
-    ctx.fillText('ALL SHAFTS CALIBRATED', WIDTH / 2, 211);
-    ctx.fillStyle = '#f3dfc1';
-    ctx.font = 'bold 35px "Playfair Display", Georgia, serif';
-    ctx.fillText(game.levelIndex === 3 ? 'The Kiln Is Quiet' : 'Firing Complete', WIDTH / 2, 264);
-    ctx.fillStyle = '#c0a789';
-    ctx.font = '10px "DM Mono", monospace';
-    ctx.fillText(`CALIBRATION TIME  ${formatTime(game.levelTime)}     ·     FOG  ${Math.floor(game.fogPercent)}%`, WIDTH / 2, 295);
-    ctx.fillText(game.levelIndex < LEVELS.length - 1 ? 'PRESS ENTER FOR THE NEXT FIRING' : 'PRESS ENTER TO CLAIM YOUR MASTERY', WIDTH / 2, 342);
-  }
-
-  function drawGameOver() {
-    drawOverlay();
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#e9805a';
-    ctx.font = '10px "DM Mono", monospace';
-    ctx.fillText('FIRING LOST', WIDTH / 2, 204);
-    ctx.fillStyle = '#f3dfc1';
-    ctx.font = 'bold 35px "Playfair Display", Georgia, serif';
-    ctx.fillText('The Kiln Went Dark', WIDTH / 2, 256);
-    ctx.fillStyle = '#c0a789';
-    ctx.font = '10px "DM Mono", monospace';
-    ctx.fillText(game.damageReason, WIDTH / 2, 286);
-    ctx.fillText(`TIME  ${formatTime(game.levelTime)}     ·     CALIBRATED  ${game.level.tubes.filter(tube => tube.locked).length}/${game.level.tubes.length}`, WIDTH / 2, 311);
-    ctx.fillText('PRESS R TO FIRE AGAIN  ·  ENTER FOR LEVEL SELECT', WIDTH / 2, 351);
-  }
-
-  function drawVictory() {
-    drawOverlay();
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#e9c17b';
-    ctx.font = '10px "DM Mono", monospace';
-    ctx.fillText('OBSERVATORY MASTER', WIDTH / 2, 202);
-    ctx.fillStyle = '#f3dfc1';
-    ctx.font = 'bold 39px "Playfair Display", Georgia, serif';
-    ctx.fillText('The Measure Holds', WIDTH / 2, 258);
-    ctx.fillStyle = '#c0a789';
-    ctx.font = '10px "DM Mono", monospace';
-    ctx.fillText(`TOTAL CALIBRATION TIME  ${formatTime(game.totalTime)}`, WIDTH / 2, 294);
-    ctx.fillText('PRESS R TO BEGIN AGAIN  ·  ENTER FOR LEVEL SELECT', WIDTH / 2, 344);
-  }
-
-  function drawOverlay() {
-    ctx.fillStyle = 'rgba(12, 8, 7, .82)';
-    ctx.fillRect(0, 0, WIDTH, HEIGHT);
-    ctx.strokeStyle = 'rgba(213, 166, 112, .35)';
-    ctx.strokeRect(176, 151, 608, 245);
+  function drawOverlay(title, subtitle, primary, secondary, stamp) {
+    ctx.fillStyle = 'rgba(15, 9, 8, .79)';
+    ctx.fillRect(0, 0, W, H);
+    panel(265, 150, 430, 242, 'rgba(39, 23, 18, .98)', 'rgba(204, 148, 103, .58)');
+    ctx.strokeStyle = 'rgba(204, 148, 103, .22)';
+    ctx.strokeRect(274, 159, 412, 224);
+    text(stamp, 480, 190, 8, '#ce8d5d', { align: 'center', font: "'DM Mono', monospace", spacing: 1.8 });
+    text(title, 480, 235, 27, '#f0d6b1', { align: 'center', weight: 600, font: "'Playfair Display', Georgia, serif" });
+    text(subtitle, 480, 260, 9, '#bf9e80', { align: 'center', font: "'DM Sans', sans-serif" });
+    if (state === states.GAME_OVER) {
+      text(gameOverReason, 480, 292, 8, '#e18a5c', { align: 'center', font: "'DM Mono', monospace", spacing: 0.7 });
+    } else {
+      text(`TOTAL CALIBRATION TIME   ${formatTime(totalCalibrationTime)}`, 480, 292, 8, '#c5a27e', { align: 'center', font: "'DM Mono', monospace", spacing: 1 });
+    }
+    panel(356, 318, 248, 35, 'rgba(142, 70, 43, .73)', 'rgba(228, 166, 112, .5)');
+    text(primary, 480, 340, 9, '#f1d3ac', { align: 'center', font: "'DM Mono', monospace", spacing: 1 });
+    text(secondary, 480, 371, 7, '#a98a70', { align: 'center', font: "'DM Mono', monospace", spacing: 0.6 });
   }
 
   function formatTime(seconds) {
-    const whole = Math.max(0, Math.floor(seconds));
+    const whole = Math.floor(seconds);
     return `${String(Math.floor(whole / 60)).padStart(2, '0')}:${String(whole % 60).padStart(2, '0')}`;
   }
 
-  function resizeCanvas() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.round(WIDTH * dpr);
-    canvas.height = Math.round(HEIGHT * dpr);
-    render();
+  function drawGame(time) {
+    ctx.save();
+    if (screenShake > 0) ctx.translate(random(-4, 4) * screenShake * 2, random(-3, 3) * screenShake * 2);
+    drawBackground(time);
+    drawWindStreaks(time);
+    drawCracks();
+    tubes.forEach(tube => drawTube(tube, time));
+    drawFog(time);
+    drawSparks();
+    drawHUD();
+    ctx.restore();
+
+    if (state === states.LEVEL_COMPLETE) {
+      const nextName = LEVELS[activeLevel + 1].name;
+      drawOverlay('A CLEAN READING', `The firing pit is stable. Next: ${nextName}.`, 'ENTER  /  NEXT FIRING', 'R  /  REPEAT THIS LEVEL', 'LEVEL CALIBRATED');
+    } else if (state === states.GAME_OVER) {
+      drawOverlay('THE KILN HAS FALLEN', 'The chamber can no longer hold pressure.', 'R  /  FIRE AGAIN', 'ENTER  /  RETURN TO THE FIELD GUIDE', 'CALIBRATION LOST');
+    } else if (state === states.VICTORY) {
+      drawOverlay('THE SUMMIT, MEASURED', 'Four kilns calibrated. The mountain is yours.', 'R  /  MASTER THE KILN AGAIN', 'ENTER  /  RETURN TO THE FIELD GUIDE', 'GRAND CALIBRATION COMPLETE');
+    }
   }
 
-  function pointerPosition(event) {
+  function render(time) {
+    beginFrame();
+    if (state === states.MENU) drawMenu(time);
+    else drawGame(time);
+  }
+
+  // Keyboard and pointer controls
+  function canvasPoint(event) {
     const rect = canvas.getBoundingClientRect();
-    return { x: (event.clientX - rect.left) * WIDTH / rect.width, y: (event.clientY - rect.top) * HEIGHT / rect.height };
+    const scale = Math.min(rect.width / W, rect.height / H);
+    return {
+      x: (event.clientX - rect.left - (rect.width - W * scale) / 2) / scale,
+      y: (event.clientY - rect.top - (rect.height - H * scale) / 2) / scale
+    };
   }
 
-  function selectNodeAt(x, y) {
-    let closest = null;
+  function chooseMenuLevel(x, y) {
+    if (y >= 321 && y <= 367 && x >= 250 && x <= 870) {
+      selectedLevel = clamp(Math.floor((x - 250) / 155), 0, 3);
+      return true;
+    }
+    return false;
+  }
+
+  function selectNearestNode(x, y) {
+    let best = null;
     let distance = Infinity;
-    game.level.tubes.forEach((tube, shaft) => tube.nodes.forEach((node, nodeIndex) => {
-      const dx = node.center.x - x;
-      const dy = node.center.y - y;
-      const nextDistance = Math.hypot(dx, dy);
-      if (nextDistance < 25 && nextDistance < distance) {
-        distance = nextDistance;
-        closest = { shaft, node: nodeIndex };
-      }
-    }));
-    if (closest) game.selected = closest;
-    return closest;
-  }
-
-  function onPointerDown(event) {
-    const pointer = pointerPosition(event);
-    game.pointer = pointer;
-    audio.unlock();
-    if (event.button === 2) {
-      if (game.state === 'PLAYING') {
-        selectNodeAt(pointer.x, pointer.y);
-        toggleDampening();
-      }
-      event.preventDefault();
-      return;
-    }
-
-    if (game.state === 'MENU') {
-      for (let index = 0; index < LEVELS.length; index += 1) {
-        const x = 296 + index * 94;
-        if (pointer.x >= x && pointer.x <= x + 76 && pointer.y >= 301 && pointer.y <= 350) {
-          game.selectedLevel = index;
-          return;
+    tubes.forEach((tube, shaftIndex) => {
+      const center = tubeX(shaftIndex);
+      tube.nodes.forEach((node, nodeIndex) => {
+        const pos = nodePosition(nodeIndex, tube.nodes.length);
+        const dx = x - (center + pos.xOffset);
+        const dy = y - pos.y;
+        const score = Math.sqrt(dx * dx + dy * dy);
+        if (score < distance) {
+          distance = score;
+          best = { shaft: shaftIndex, node: nodeIndex };
         }
+      });
+    });
+    if (!best || distance > 36) return false;
+    selected = best;
+    return true;
+  }
+
+  function selectNearestShaft(x) {
+    let closest = 0;
+    let distance = Infinity;
+    tubes.forEach((tube, index) => {
+      const delta = Math.abs(tubeX(index) - x);
+      if (delta < distance) {
+        distance = delta;
+        closest = index;
       }
-      if (pointer.y > 360) startLevel(game.selectedLevel);
-      return;
+    });
+    setSelected(closest, selected.node);
+  }
+
+  canvas.addEventListener('pointermove', event => {
+    pointer = canvasPoint(event);
+    if (pointerHeld) {
+      selectNearestNode(pointer.x, pointer.y);
+    } else if (state === states.PLAYING) {
+      selectNearestNode(pointer.x, pointer.y);
     }
-    if (game.state === 'LEVEL_COMPLETE') {
-      advanceLevel();
-      return;
-    }
-    if (game.state === 'GAME_OVER' || game.state === 'VICTORY') {
-      if (game.state === 'VICTORY') game.state = 'MENU';
-      else if (pointer.y > 325) game.state = 'MENU';
-      else startLevel(game.levelIndex);
-      return;
-    }
-    if (pointer.x >= 854 && pointer.x <= 924 && pointer.y >= 38 && pointer.y <= 61) {
-      startLevel(game.levelIndex);
-      return;
-    }
-    const selected = selectNodeAt(pointer.x, pointer.y);
-    if (selected) {
-      const node = getSelectedNode();
-      if (!node.dampened && !node.tube.locked) {
-        game.pointerHeld = true;
-        game.held = true;
+  });
+
+  canvas.addEventListener('pointerdown', event => {
+    event.preventDefault();
+    pointer = canvasPoint(event);
+    if (event.button === 2) {
+      if (state === states.PLAYING) {
+        if (!selectNearestNode(pointer.x, pointer.y)) selectNearestShaft(pointer.x);
+        dampenNode(currentNode());
       }
+      return;
     }
-  }
 
-  function onPointerMove(event) {
-    game.pointer = pointerPosition(event);
-  }
-
-  function onPointerUp() {
-    if (game.pointerHeld) {
-      game.pointerHeld = false;
-      releaseHeat();
+    if (state === states.MENU) {
+      if (chooseMenuLevel(pointer.x, pointer.y)) return;
+      if (pointer.y >= 374 && pointer.y <= 422) resetLevel(selectedLevel);
+      else if (pointer.x < 265 && pointer.y > 300 && pointer.y < 380) selectedLevel = (selectedLevel + 3) % 4;
+      else if (pointer.x > 695 && pointer.y > 300 && pointer.y < 380) selectedLevel = (selectedLevel + 1) % 4;
+      return;
     }
-  }
 
-  function advanceLevel() {
-    if (game.levelIndex < LEVELS.length - 1) startLevel(game.levelIndex + 1);
-    else {
-      game.state = 'VICTORY';
-      audio.reset();
+    if (pointer.x >= 890 && pointer.y < 52) {
+      resetLevel(activeLevel);
+      return;
     }
-  }
+    if (state === states.LEVEL_COMPLETE) {
+      if (pointer.y >= 310 && pointer.y <= 360) resetLevel(activeLevel + 1);
+      return;
+    }
+    if (state === states.GAME_OVER || state === states.VICTORY) {
+      if (pointer.y >= 310 && pointer.y <= 360) resetLevel(activeLevel);
+      return;
+    }
+    if (state !== states.PLAYING) return;
+    if (pointer.y > 457) {
+      if (pointer.x < 180) ventNode(currentNode());
+      return;
+    }
+    if (pointer.y < 62 && pointer.x > 890) {
+      resetLevel(activeLevel);
+      return;
+    }
+    if (!selectNearestNode(pointer.x, pointer.y)) selectNearestShaft(pointer.x);
+    pointerHeld = true;
+    startHeating();
+    canvas.setPointerCapture(event.pointerId);
+  });
 
-  function onKeyDown(event) {
+  canvas.addEventListener('pointerup', event => {
+    if (event.button === 2) return;
+    pointerHeld = false;
+    releaseHeating();
+    if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+  });
+  canvas.addEventListener('pointercancel', () => {
+    pointerHeld = false;
+    releaseHeating();
+  });
+  canvas.addEventListener('contextmenu', event => event.preventDefault());
+
+  window.addEventListener('keydown', event => {
     const key = event.key.toLowerCase();
     if ([' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key)) event.preventDefault();
+
     if (key === 'r') {
-      if (game.state === 'MENU') startLevel(game.selectedLevel);
-      else startLevel(game.levelIndex);
+      resetLevel(state === states.MENU ? selectedLevel : activeLevel);
       return;
     }
-    if (key === 'enter') {
-      if (game.state === 'MENU') startLevel(game.selectedLevel);
-      else if (game.state === 'LEVEL_COMPLETE') advanceLevel();
-      else if (game.state === 'GAME_OVER' || game.state === 'VICTORY') game.state = 'MENU';
+    if (state === states.MENU) {
+      if (key === 'arrowleft' || key === 'arrowup') selectedLevel = (selectedLevel + 3) % 4;
+      else if (key === 'arrowright' || key === 'arrowdown') selectedLevel = (selectedLevel + 1) % 4;
+      else if (key === 'enter' || key === ' ') resetLevel(selectedLevel);
       return;
     }
-    if (game.state !== 'PLAYING') return;
-    if (key === ' ' && !event.repeat) {
-      audio.unlock();
-      game.held = true;
-    } else if (key === 's' || key === 'arrowdown') {
-      vent();
-    } else if (key === 'shift') {
-      toggleDampening();
-    } else if (key === 'arrowleft') {
-      game.selected.shaft = (game.selected.shaft - 1 + game.level.tubes.length) % game.level.tubes.length;
-      game.selected.node = Math.min(game.selected.node, game.level.tubes[game.selected.shaft].nodes.length - 1);
-    } else if (key === 'arrowright') {
-      game.selected.shaft = (game.selected.shaft + 1) % game.level.tubes.length;
-      game.selected.node = Math.min(game.selected.node, game.level.tubes[game.selected.shaft].nodes.length - 1);
-    } else if (key === 'arrowup') {
-      const count = game.level.tubes[game.selected.shaft].nodes.length;
-      game.selected.node = (game.selected.node - 1 + count) % count;
+    if (state === states.LEVEL_COMPLETE) {
+      if (key === 'enter' || key === ' ') resetLevel(activeLevel + 1);
+      return;
     }
-  }
+    if (state === states.GAME_OVER || state === states.VICTORY) {
+      if (key === 'enter') state = states.MENU;
+      return;
+    }
+    if (state !== states.PLAYING) return;
+    if (key === 'arrowleft') setSelected(selected.shaft - 1, selected.node);
+    else if (key === 'arrowright') setSelected(selected.shaft + 1, selected.node);
+    else if (key === 'arrowup') selectedNext(-1);
+    else if (key === 'arrowdown') selectedNext(1);
+    else if (key === ' ') startHeating();
+    else if (key === 's') ventNode(currentNode());
+    else if (key === 'shift') dampenNode(currentNode());
+  });
 
-  function onKeyUp(event) {
-    if (event.key === ' ') releaseHeat();
-  }
-
-  function frame(timestamp) {
-    const dt = game.lastFrame ? Math.min((timestamp - game.lastFrame) / 1000, .05) : 0;
-    game.lastFrame = timestamp;
-    update(dt);
-    render();
-    requestAnimationFrame(frame);
-  }
-
-  canvas.addEventListener('pointerdown', onPointerDown);
-  canvas.addEventListener('pointermove', onPointerMove);
-  window.addEventListener('pointerup', onPointerUp);
-  canvas.addEventListener('contextmenu', event => event.preventDefault());
-  window.addEventListener('keydown', onKeyDown);
-  window.addEventListener('keyup', onKeyUp);
+  window.addEventListener('keyup', event => {
+    if (event.key === ' ') releaseHeating();
+  });
   window.addEventListener('blur', () => {
-    if (game.held) releaseHeat();
-    game.pointerHeld = false;
-    audio.reset();
+    releaseAllInput();
   });
   window.addEventListener('resize', resizeCanvas);
+
+  function frame(timestamp) {
+    const time = timestamp / 1000;
+    const dt = previousTime ? clamp(time - previousTime, 0, 0.05) : 0;
+    previousTime = time;
+    update(dt);
+    render(time);
+    window.requestAnimationFrame(frame);
+  }
+
+  // Initialize one instrument assembly for the animated field-guide screen.
+  const menuLevel = LEVELS[0];
+  tubes = Array.from({ length: menuLevel.shafts }, (_, shaftIndex) => ({
+    index: shaftIndex,
+    elevation: 0,
+    cracked: false,
+    nodes: [new BurnerNode(shaftIndex, 0, currentGlaze(menuLevel, shaftIndex, 0), menuLevel.targets[shaftIndex])]
+  }));
+  selected = { shaft: 0, node: 0 };
   resizeCanvas();
-  requestAnimationFrame(frame);
+  window.requestAnimationFrame(frame);
 })();

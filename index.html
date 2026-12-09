@@ -3,21 +3,33 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#160f0d">
-  <meta name="description" content="Calibrate the kiln's ceramic hypsometers in an atmospheric canvas game.">
+  <meta name="theme-color" content="#170f0d">
+  <meta name="description" content="A atmospheric kiln-calibration game. Read the boil, mind the cracks, and master the hypsometer.">
   <title>G1244: Ceramic Hypsometer</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <main class="game-shell" aria-label="G1244: Ceramic Hypsometer game">
-    <div class="game-frame">
-      <canvas id="game" width="960" height="540" aria-label="Canvas game. Use arrow keys to select a burner and hold Space to heat."></canvas>
+    <header class="masthead">
+      <a class="wordmark" href="#" aria-label="Ceramic Hypsometer home">
+        <span class="seal" aria-hidden="true">G</span>
+        <span><strong>G1244</strong><small>FIELD INSTRUMENTS · EST. 1884</small></span>
+      </a>
+      <div class="edition"><span class="status-dot"></span> KILN OPERATIONS <span class="edition-divider">/</span> VOL. 04</div>
+    </header>
+    <section class="canvas-frame" aria-label="Game screen">
+      <canvas id="game" width="960" height="540" aria-label="Ceramic Hypsometer. Use arrow keys to select a burner. Hold Space to heat, release at the boil, and use S to vent."></canvas>
       <div class="frame-corner frame-corner--tl"></div>
       <div class="frame-corner frame-corner--tr"></div>
       <div class="frame-corner frame-corner--bl"></div>
       <div class="frame-corner frame-corner--br"></div>
-    </div>
-    <p class="mobile-hint">Best played with a keyboard. Tap a burner to select, then hold to heat.</p>
+    </section>
+    <footer class="footer">
+      <span>THE ROYAL SOCIETY OF ALTITUDE &amp; CERAMICS</span>
+      <span class="footer-center">FIELD MANUAL <b>·</b> 07</span>
+      <span>KEEP THE FLAME TRUE <i>✳</i></span>
+    </footer>
+    <p class="sr-only" id="game-status" aria-live="polite"></p>
   </main>
   <script src="script.js"></script>
 </body>
