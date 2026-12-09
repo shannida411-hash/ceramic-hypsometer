@@ -137,7 +137,7 @@
       this.nodeIndex = nodeIndex;
       this.glaze = glaze;
       this.target = target;
-      this.boilTemp = 72 + random(-2, 2);
+      this.boilTemp = clamp(74 - target * 0.005, 67, 74) + random(-0.75, 0.75);
       this.maxTemp = 104;
       this.temp = 20;
       this.pressure = 0;
