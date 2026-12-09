@@ -1098,7 +1098,13 @@
     text(`FOG ${String(obscurationPercent).padStart(2, '0')}%`, 757, 19, 8, '#c2a18a', { font: "'DM Mono', monospace", spacing: 1 });
     panel(757, 27, 128, 5, 'rgba(226, 189, 154, .12)', 'rgba(222, 181, 139, .25)');
     panel(758, 28, 126 * obscurationPercent / 100, 3, obscurationPercent > 75 ? '#d8643f' : '#b98556');
-    if (fogRelief > 0) text(`LULL ${fogRelief.toFixed(1)}s`, 757, 43, 7, '#c8b392', { font: "'DM Mono', monospace" });
+    if (crossDraft > 0.01) {
+      text('GUST ACTIVE', 757, 43, 7, '#e99a62', { font: "'DM Mono', monospace" });
+    } else if (level.crossDraftFrequency && crossDraftTimer <= 2.5) {
+      text(`GUST IN ${crossDraftTimer.toFixed(1)}s`, 757, 43, 7, '#e0b07b', { font: "'DM Mono', monospace" });
+    } else if (fogRelief > 0) {
+      text(`LULL ${fogRelief.toFixed(1)}s`, 757, 43, 7, '#c8b392', { font: "'DM Mono', monospace" });
+    }
     panel(894, 12, 46, 34, 'rgba(69, 39, 29, .75)', 'rgba(193, 139, 97, .35)');
     text('R', 917, 29, 12, '#edc795', { align: 'center', weight: 700, font: "'DM Mono', monospace" });
     text('RESTART', 917, 40, 6, '#a98770', { align: 'center', font: "'DM Mono', monospace", spacing: 0.5 });
