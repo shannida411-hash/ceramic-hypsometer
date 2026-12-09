@@ -1091,6 +1091,10 @@
 
     const label = node && node.locked ? 'READING LOCKED' : node && node.dampened ? 'DAMPENED' : node && node.temp > node.boilTemp - 7 ? 'RELEASE TO LOCK' : 'HEAT TO BOIL';
     const badgeColor = node && node.temp > node.boilTemp - 7 ? '#d5834d' : '#61483a';
+    const pressure = node ? clamp(node.pressure / 1.15, 0, 1) : 0;
+    text(`PRESSURE ${Math.round(pressure * 100)}%`, 426, 488, 7, '#aa8c73', { font: "'DM Mono', monospace", spacing: 0.6 });
+    panel(426, 489, 125, 3, 'rgba(226, 189, 154, .12)', 'rgba(222, 181, 139, .2)');
+    panel(427, 490, 123 * pressure, 1, pressure > 0.75 ? '#e78147' : '#b48c64');
     panel(426, 493, 125, 29, 'rgba(56, 34, 26, .8)', 'rgba(190, 132, 87, .3)');
     ctx.fillStyle = badgeColor;
     ctx.beginPath();
