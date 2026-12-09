@@ -401,6 +401,7 @@
 
   function ventNode(node) {
     if (!node || node.locked || node.ventTimer > 0) return;
+    heatPockets = heatPockets.filter(pocket => Math.abs(pocket.x - tubeX(node.shaftIndex)) > 95);
     for (let i = 0; i < 12; i += 1) {
       steamParticles.push({
         x: tubeX(node.shaftIndex) + random(-10, 10),
