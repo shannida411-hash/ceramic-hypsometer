@@ -34,6 +34,7 @@
   let totalCalibrationTime = 0;
   let score = 0;
   let lastAward = 0;
+  let combo = 0;
   let gameOverReason = '';
   let heatHeld = false;
   let pointerHeld = false;
@@ -262,6 +263,7 @@
     if (state !== states.LEVEL_COMPLETE) {
       totalCalibrationTime = 0;
       score = 0;
+      combo = 0;
     }
     activeLevel = clamp(index, 0, LEVELS.length - 1);
     selectedLevel = activeLevel;
@@ -336,6 +338,7 @@
     if (!node || node.locked) return;
     const inWindow = node.temp >= node.boilTemp - 2 && node.temp <= node.boilTemp + 9;
     if (inWindow || node.heatGrace > 0) lockReading(node);
+    else combo = 0;
   }
 
   function lockReading(node) {
@@ -346,7 +349,9 @@
     node.temp = node.boilTemp;
     node.dampened = false;
     node.heatGrace = 0;
-    lastAward = temperatureError < 1 ? 150 : temperatureError < 3 ? 100 : 75;
+    combo += 1;
+    const multiplier = Math.min(5, 1 + Math.floor((combo - 1) / 2));
+    lastAward = (temperatureError < 1 ? 150 : temperatureError < 3 ? 100 : 75) * multiplier;
     score += lastAward;
     tubes[node.shaftIndex].elevation = node.target;
     tubes[node.shaftIndex].pressurized = false;
@@ -1086,7 +1091,7 @@
     const lockedCount = tubes.reduce((sum, tube) => sum + tube.nodes.filter(item => item.locked).length, 0);
     text('CALIBRATION', 755, 500, 7, '#947660', { font: "'DM Mono', monospace", spacing: 1 });
     text(`${lockedCount} / ${sequence.length}`, 755, 519, 12, '#e3c39b', { font: "'DM Mono', monospace" });
-    text(`SCORE ${score}`, 755, 531, 7, '#c6a37f', { font: "'DM Mono', monospace", spacing: 0.5 });
+    text(`SCORE ${score}  ·  STREAK ${combo}`, 755, 531, 7, '#c6a37f', { font: "'DM Mono', monospace", spacing: 0.5 });
 
     ctx.fillStyle = 'rgba(130, 100, 76, .9)';
     ctx.fillRect(28, 536, 905, 1);
