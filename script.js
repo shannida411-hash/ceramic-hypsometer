@@ -35,6 +35,7 @@
   let score = 0;
   let lastAward = 0;
   let combo = 0;
+  let bestScore = 0;
   let gameOverReason = '';
   let heatHeld = false;
   let pointerHeld = false;
@@ -267,6 +268,8 @@
     }
     activeLevel = clamp(index, 0, LEVELS.length - 1);
     selectedLevel = activeLevel;
+    const storedScore = Number(window.localStorage.getItem(`g1244-best-score-${activeLevel}`));
+    bestScore = Number.isFinite(storedScore) ? Math.max(0, storedScore) : 0;
     const level = LEVELS[activeLevel];
     integrity = 3;
     fogProgress = 0;
@@ -371,6 +374,10 @@
     const next = activeTarget();
     if (next) selected = { shaft: next.shaft, node: next.node };
     else {
+      if (score > bestScore) {
+        bestScore = score;
+        window.localStorage.setItem(`g1244-best-score-${activeLevel}`, String(bestScore));
+      }
       state = activeLevel === LEVELS.length - 1 ? states.VICTORY : states.LEVEL_COMPLETE;
       releaseAllInput();
       statusText.textContent = state === states.VICTORY ? 'All four kilns calibrated. Victory.' : 'Calibration complete. Press Enter for the next kiln.';
@@ -1091,7 +1098,7 @@
     const lockedCount = tubes.reduce((sum, tube) => sum + tube.nodes.filter(item => item.locked).length, 0);
     text('CALIBRATION', 755, 500, 7, '#947660', { font: "'DM Mono', monospace", spacing: 1 });
     text(`${lockedCount} / ${sequence.length}`, 755, 519, 12, '#e3c39b', { font: "'DM Mono', monospace" });
-    text(`SCORE ${score}  ·  STREAK ${combo}`, 755, 531, 7, '#c6a37f', { font: "'DM Mono', monospace", spacing: 0.5 });
+    text(`SCORE ${score}  ·  BEST ${bestScore}`, 755, 531, 7, '#c6a37f', { font: "'DM Mono', monospace", spacing: 0.5 });
 
     ctx.fillStyle = 'rgba(130, 100, 76, .9)';
     ctx.fillRect(28, 536, 905, 1);
