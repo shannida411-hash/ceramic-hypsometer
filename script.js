@@ -1087,7 +1087,8 @@
 
     const target = activeTarget();
     const current = tubes[selected.shaft];
-    const targetValue = target ? nodeAt(target.shaft, target.node).target : '—';
+    const targetIsVisible = target && targetVisibility(tubeX(target.shaft) + 83) >= 0.55;
+    const targetValue = target ? (targetIsVisible ? nodeAt(target.shaft, target.node).target : '???') : '—';
     text('TARGET / CURRENT ELEVATION', W / 2, 17, 8, '#987c68', { align: 'center', font: "'DM Mono', monospace", spacing: 1 });
     text(`${targetValue}m`, W / 2 - 18, 43, 19, '#e8c48f', { align: 'right', weight: 600, font: "'DM Mono', monospace" });
     text('/', W / 2, 42, 13, '#815c46', { align: 'center', font: "'DM Mono', monospace" });
