@@ -26,6 +26,7 @@
   let integrity = 3;
   let fogProgress = 0;
   let obscurationPercent = 0;
+  let fogRelief = 0;
   let crossDraftTimer = 0;
   let crossDraft = 0;
   let crackTimer = 0;
@@ -277,6 +278,7 @@
     integrity = 3;
     fogProgress = 0;
     obscurationPercent = 0;
+    fogRelief = 0;
     crossDraftTimer = level.crossDraftFrequency ? random(3, level.crossDraftFrequency) : 0;
     crossDraft = 0;
     crackTimer = level.crackRate ? random(2, 5) : 0;
@@ -351,6 +353,7 @@
   function lockReading(node) {
     if (node.locked || !nodeIsActive(node)) return;
     const temperatureError = Math.abs(node.temp - node.boilTemp);
+    fogRelief = Math.max(fogRelief, 2.5);
     node.locked = true;
     node.pressure = 1;
     node.temp = node.boilTemp;
@@ -530,7 +533,9 @@
   }
 
   function updateFog(dt, level) {
-    const baseSpeed = level.fogSpeed;
+    const reliefActive = fogRelief > 0;
+    fogRelief = Math.max(0, fogRelief - dt);
+    const baseSpeed = level.fogSpeed * (reliefActive ? 0.35 : 1);
     if (level.crossDraftFrequency) {
       crossDraftTimer -= dt;
       if (crossDraftTimer <= 0) {
@@ -1092,6 +1097,7 @@
     text(`FOG ${String(obscurationPercent).padStart(2, '0')}%`, 757, 19, 8, '#c2a18a', { font: "'DM Mono', monospace", spacing: 1 });
     panel(757, 27, 128, 5, 'rgba(226, 189, 154, .12)', 'rgba(222, 181, 139, .25)');
     panel(758, 28, 126 * obscurationPercent / 100, 3, obscurationPercent > 75 ? '#d8643f' : '#b98556');
+    if (fogRelief > 0) text(`LULL ${fogRelief.toFixed(1)}s`, 757, 43, 7, '#c8b392', { font: "'DM Mono', monospace" });
     panel(894, 12, 46, 34, 'rgba(69, 39, 29, .75)', 'rgba(193, 139, 97, .35)');
     text('R', 917, 29, 12, '#edc795', { align: 'center', weight: 700, font: "'DM Mono', monospace" });
     text('RESTART', 917, 40, 6, '#a98770', { align: 'center', font: "'DM Mono', monospace", spacing: 0.5 });
