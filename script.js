@@ -30,6 +30,7 @@
   let crossDraftTimer = 0;
   let crossDraft = 0;
   let crackTimer = 0;
+  let crackWarning = null;
   let screenShake = 0;
   let timeInLevel = 0;
   let totalCalibrationTime = 0;
@@ -282,6 +283,7 @@
     crossDraftTimer = level.crossDraftFrequency ? random(3, level.crossDraftFrequency) : 0;
     crossDraft = 0;
     crackTimer = level.crackRate ? random(2, 5) : 0;
+    crackWarning = null;
     screenShake = 0;
     timeInLevel = 0;
     gameOverReason = '';
@@ -487,9 +489,9 @@
   }
 
   // Kiln environment and thermal hazards
-  function spawnCrack() {
-    const x = random(80, 880);
-    const y = random(155, 370);
+  function spawnCrack(warning) {
+    const x = warning ? warning.x : random(80, 880);
+    const y = warning ? warning.y : random(155, 370);
     const direction = Math.random() < 0.5 ? -1 : 1;
     const points = [{ x, y }];
     let px = x;
@@ -632,8 +634,12 @@
   function updateCracks(dt, level) {
     if (level.crackRate) {
       crackTimer -= dt;
+      if (!crackWarning && crackTimer <= 1.2) {
+        crackWarning = { x: random(80, 880), y: random(180, 370) };
+      }
       if (crackTimer <= 0) {
-        spawnCrack();
+        spawnCrack(crackWarning);
+        crackWarning = null;
         crackTimer = random(1 / (level.crackRate * 1.55), 1 / (level.crackRate * 0.72));
       }
     }
@@ -964,6 +970,22 @@
   }
 
   function drawCracks() {
+    if (crackWarning) {
+      ctx.save();
+      ctx.globalAlpha = 0.55 + Math.sin(timeInLevel * 15) * 0.2;
+      ctx.strokeStyle = '#ffae64';
+      ctx.shadowColor = '#ff7038';
+      ctx.shadowBlur = 10;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(crackWarning.x, crackWarning.y, 7 + Math.sin(timeInLevel * 12) * 2, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(crackWarning.x - 3, crackWarning.y);
+      ctx.lineTo(crackWarning.x + 3, crackWarning.y);
+      ctx.stroke();
+      ctx.restore();
+    }
     cracks.forEach(crack => {
       const alpha = Math.min(1, (crack.duration - crack.life) / 0.8);
       ctx.save();
