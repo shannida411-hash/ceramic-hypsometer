@@ -648,7 +648,7 @@
       if (crack.life > crack.duration * 0.65) return;
       tubes.forEach((tube, shaftIndex) => {
         if (crack.hit.has(shaftIndex) || !crackIntersectsTube(crack, shaftIndex)) return;
-        const vulnerable = tube.nodes.some(node => !node.locked && !node.dampened && node.temp > 42);
+        const vulnerable = tube.nodes.some(node => !node.locked && !node.dampened && node.pressure >= 0.45);
         if (!vulnerable) return;
         crack.hit.add(shaftIndex);
         playSteam();
